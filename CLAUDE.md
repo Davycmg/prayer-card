@@ -252,3 +252,7 @@ Google Tasks API 一次最多回 100 筆，`getTodayTasksList`／`getDrawState` 
 ## all.html 網絡禱告也有「禱告更多／更少」（2026-11-29）
 
 使用者回報網絡卡片說「更多」「更少」沒反應：原因是這兩顆按鈕以前只在多方禱告顯示，語音指令遇到按鈕沒顯示就不做。現在網絡卡片也顯示，`shiftCycleAndComplete()` 依來源選週期順序（網絡用 `NETWORK_CYCLE_OPTIONS`，多方用 `CYCLE_ORDER`）與 API（網絡打 dg-network 的 `updateCycleByRow`→`completeByRow`）。純前端，merge 進 main 就生效。
+
+## all.html「✂️ 分割」多方禱告（2026-11-29）
+
+多方禱告卡片文字框右上（AI整理旁）多一顆「✂️ 分割」：依句點（全形「。」「．」、半形「.」但後面接英數字的不算，避免切到網址／小數）把文字拆成多個禱告，先 `confirm` 預覽。第 1 句留在原本那一列（走一般改文字，可在操作歷程復原），其餘每句打後端既有的 `addItem`（沿用原本的週期、標籤、備註）新增一列，並插在目前這項後面、接著就會看到。新增的那幾列沒有提供復原，要拿掉就用刪除。純前端，merge 進 main 就生效。
