@@ -1609,7 +1609,8 @@ function renderFromView(pos) {
   el.weekendBtn.style.display = isTask ? '' : 'none';
   el.addToNetworkBtn.style.display = isTask ? '' : 'none';
   [el.copyToTasksBtn, el.setWeekdayBtn, el.setWeekendBtn].forEach(b => { b.style.display = isMulti ? '' : 'none'; });
-  el.prayMoreLessRow.style.display = isMulti ? 'flex' : 'none';
+  // 2026-11-29 網絡禱告也有「禱告更多／更少」（語音指令「更多」「更少」也才有作用）
+  el.prayMoreLessRow.style.display = (isMulti || item.source === 'network') ? 'flex' : 'none';
 
   // 匯出到表單回覆1：只有「習慣」「網絡」這兩個來源本來就不是表單回覆1，才需要這個「搬過去」的按鈕
   // （多方禱告本身就是表單回覆1，待辦是即時抓 Google Tasks，都不適用）
@@ -2316,15 +2317,18 @@ el.prayMoreBtn.addEventListener('click', () => shiftCycleAndComplete(-1));
 el.prayLessBtn.addEventListener('click', () => shiftCycleAndComplete(1));
 function shiftCycleAndComplete(direction) {
   const item = currentItem();
-  if (!item || item.source !== 'multi') return;
+  if (!item || (item.source !== 'multi' && item.source !== 'network')) return;
 
-  const idx = CYCLE_ORDER.findIndex(code => CYCLE_MAP[code] === item.cycle);
+  // 多方禱告用 CYCLE_ORDER（表單回覆1 的週期值）；網絡禱告用 dg-network 的週期選項（由密到疏同一順序）
+  const order = item.source === 'network' ? NETWORK_CYCLE_OPTIONS : CYCLE_ORDER.map(code => CYCLE_MAP[code]);
+  const apiUrl = item.source === 'network' ? NETWORK_API_URL : MULTI_API_URL;
+  const idx = order.indexOf(item.cycle);
   if (idx === -1) { showStatus('週期是空的（紅色），請先在上面選好週期才能用這個按鈕', true); return; }
   const newIdx = idx + direction;
   if (newIdx < 0) { showStatus('已經是最密集的週期了'); return; }
-  if (newIdx >= CYCLE_ORDER.length) { showStatus('已經是最疏鬆的週期了'); return; }
+  if (newIdx >= order.length) { showStatus('已經是最疏鬆的週期了'); return; }
 
-  const newCycle = CYCLE_MAP[CYCLE_ORDER[newIdx]];
+  const newCycle = order[newIdx];
   const row = item.row;
   if (!completionAllowed()) return;
 
@@ -2332,8 +2336,8 @@ function shiftCycleAndComplete(direction) {
   removeItemFromLists(item);
   showStatus('週期已調整為「' + newCycle + '」，已完成');
 
-  apiCallWithRetry(MULTI_API_URL, { action: 'updateCycleByRow', row: row, value: newCycle, expect: item.text })
-    .then(() => apiCallWithRetry(MULTI_API_URL, { action: 'completeByRow', row: row, expect: item.text }))
+  apiCallWithRetry(apiUrl, { action: 'updateCycleByRow', row: row, value: newCycle, expect: item.text })
+    .then(() => apiCallWithRetry(apiUrl, { action: 'completeByRow', row: row, expect: item.text }))
     .catch(err => {
       showStatus('同步失敗，請檢查網路：' + err.message, true);
       allItems.push(item);

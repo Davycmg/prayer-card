@@ -248,3 +248,7 @@ Google Tasks API 一次最多回 100 筆，`getTodayTasksList`／`getDrawState` 
 同日再廢棄「G工作日」「W週末」（原本是內建標籤，從所有頁面的 `TAG_MAP`、home.html `RECENT_TAGS`、share.html 選單、`程式碼.gs` Sheet 版的資料驗證／對照表／縮寫都拿掉，打 `G`／`W` 不再轉成標籤）和自訂標籤「進網絡」，清空方式同上（`DEPRECATED_TAGS_`）。注意：「💼 工作日」「🛌 週末」按鈕（搬 Google Tasks 清單，`工作日清單.gs`）和週期「W每週」跟這兩個標籤無關，照舊。
 
 引號標籤 `"/content/drive"`（事項文字裡的程式碼片段）同日也廢棄：不是 H 欄標籤，所以不清試算表，而是在 `extractQuotedWords_()` 用 `DEPRECATED_QUOTED_WORDS_` 排除，不再出現在 query.html 標籤選單；事項文字本身不動。之後要廢棄其他引號標籤就加進這個陣列。
+
+## all.html 網絡禱告也有「禱告更多／更少」（2026-11-29）
+
+使用者回報網絡卡片說「更多」「更少」沒反應：原因是這兩顆按鈕以前只在多方禱告顯示，語音指令遇到按鈕沒顯示就不做。現在網絡卡片也顯示，`shiftCycleAndComplete()` 依來源選週期順序（網絡用 `NETWORK_CYCLE_OPTIONS`，多方用 `CYCLE_ORDER`）與 API（網絡打 dg-network 的 `updateCycleByRow`→`completeByRow`）。純前端，merge 進 main 就生效。
