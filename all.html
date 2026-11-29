@@ -415,7 +415,7 @@
     <input type="checkbox" id="voiceCmdToggle" checked>
     <span class="slider"></span>
   </label>
-  <span>🎤 朗讀時聽語音指令（更多／更少／完成／下一項／安祺／停止）</span>
+  <span>🎤 朗讀時聽語音指令（更多／更少／完成／下一項／安祺／停止／完整）</span>
 </div>
 <div class="toggle-row" id="voiceCmdHeard" style="display:none; margin-top:4px;"></div>
 
@@ -2873,16 +2873,22 @@ function joinSpeak(parts) {
   return parts.filter(Boolean).join('。');
 }
 
+// 2026-11-29 網絡禱告預設不唸備註，朗讀中說「完整」才把這一張的備註也唸出來（只對那一張有效）
+let speakFullItem = null;
+function noteSpoken(item) {
+  return !!item && (item.source !== 'network' || speakFullItem === item);
+}
+
 function textOfItem(item) {
   if (!item) return '';
-  return joinSpeak([speakableText(item.text), speakableText(item.note), speakableCycle(item.cycle)]);
+  return joinSpeak([speakableText(item.text), noteSpoken(item) ? speakableText(item.note) : '', speakableCycle(item.cycle)]);
 }
 
 // 朗讀內容＝卡片文字＋備註（2026-11-12：網絡禱告等有備註的項目，備註也要一起唸）。
 // 用畫面上的備註框，所以可編輯備註改到一半也會唸最新內容；沒顯示備註就只唸文字。
 function speakTextOfCard() {
   const text = speakableText(el.itemText.value);
-  const note = el.noteText.style.display !== 'none' ? speakableText(el.noteText.value) : '';
+  const note = el.noteText.style.display !== 'none' && noteSpoken(currentItem()) ? speakableText(el.noteText.value) : '';
   const cycle = el.cycleRow.style.display !== 'none' ? speakableCycle(el.cycleSelect.value) : '';
   return joinSpeak([text, note, cycle]);
 }
@@ -3020,6 +3026,7 @@ const VOICE_COMMANDS = [
   { name: '安祺', re: /安[祺琪其旗棋淇騏奇齊齐]/, run: voiceSetAnchiTag },
   { name: '停止', re: /停止|暫停|暂停/, btn: () => el.speakBtn },
   { name: '下一項', re: /下一[項项個个則则條条]|^下一$/, btn: () => el.nextBtn },
+  { name: '完整', re: /完整/, run: voiceSpeakFull },
   { name: '完成', re: /完成/, btn: () => el.completeBtn },
 ];
 const el_voiceCmdToggle = document.getElementById('voiceCmdToggle');
@@ -3041,6 +3048,16 @@ el_voiceCmdToggle.addEventListener('change', () => {
 function showVoiceHeard(msg) {
   el_voiceCmdHeard.textContent = msg;
   el_voiceCmdHeard.style.display = msg ? 'flex' : 'none';
+}
+
+// 「完整」：這一張連備註一起唸，從第 1 遍重新開始
+function voiceSpeakFull() {
+  const item = currentItem();
+  if (!item) return;
+  if (!String(item.note || '').trim()) { showStatus('這一項沒有備註'); return; }
+  speakFullItem = item;
+  stopSpeakingIfNeeded(); // 打斷目前這遍，連禱會接著從這張重新唸（這次含備註）
+  showStatus('完整朗讀（含備註）');
 }
 
 function voiceSetAnchiTag() {
