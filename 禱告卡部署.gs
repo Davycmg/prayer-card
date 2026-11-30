@@ -2066,7 +2066,7 @@ function getAllItems() {
     if (include) {
       items.push({
         row: i + 2, // 實際工作表列號，前端用這個定位，不受清單重新排序影響
-        text: allData[i][COL.TEXT - 1] || '',
+        text: cellText_(allData[i][COL.TEXT - 1]),
         cycle: allData[i][COL.CYCLE - 1] || '',
         note: allData[i][COL.NOTE - 1] || '',
         tag: allData[i][COL.TAG - 1] || ''
@@ -2093,7 +2093,7 @@ function getRecentItems(limit) {
 
   const rows = [];
   for (let i = 0; i < data.length; i++) {
-    const text = (data[i][COL.TEXT - 1] || '').toString();
+    const text = cellText_(data[i][COL.TEXT - 1]);
     if (!text.trim()) continue;
     const ts = data[i][0];
     const hasTs = ts instanceof Date && !isNaN(ts.getTime());
@@ -2107,7 +2107,7 @@ function getRecentItems(limit) {
     const isValidDate = dateVal instanceof Date && !isNaN(dateVal.getTime());
     return {
       row: r.i + 2,
-      text: (d[COL.TEXT - 1] || '').toString(),
+      text: cellText_(d[COL.TEXT - 1]),
       cycle: d[COL.CYCLE - 1] || '',
       note: d[COL.NOTE - 1] || '',
       tag: d[COL.TAG - 1] || '',
@@ -2163,7 +2163,7 @@ function getItemsByTag(tag, includeAll) {
 
     items.push({
       row: i + 2,
-      text: allData[i][COL.TEXT - 1] || '',
+      text: cellText_(allData[i][COL.TEXT - 1]),
       cycle: allData[i][COL.CYCLE - 1] || '',
       note: allData[i][COL.NOTE - 1] || '',
       tag: allData[i][COL.TAG - 1] || '',
@@ -2195,7 +2195,7 @@ function searchItems(keyword) {
 
   const items = [];
   for (let i = 0; i < allData.length; i++) {
-    const text = (allData[i][COL.TEXT - 1] || '').toString();
+    const text = cellText_(allData[i][COL.TEXT - 1]);
     if (text.toLowerCase().indexOf(trimmedKeyword) === -1) continue;
 
     const dateVal = allData[i][COL.DATE - 1];
@@ -2215,6 +2215,22 @@ function searchItems(keyword) {
 }
 
 /**
+ * 儲存格值轉成文字（2026-11-30）：事項文字（B欄）被試算表自動轉成日期時，
+ * getValues() 回 Date，JSON 會變成 "2026-12-15T16:00:00.000Z"，
+ * 而列號確認用 String(Date) 又是另一種長字串，兩邊對不上 → 完成／刪除一直失敗、項目永遠留在清單。
+ * 統一把 Date 格式化成 yyyy/MM/dd（有時間再加 HH:mm），列清單跟比對都用這個。
+ */
+function cellText_(v) {
+  if (v instanceof Date && !isNaN(v.getTime())) {
+    const tz = Session.getScriptTimeZone();
+    const hasTime = Utilities.formatDate(v, tz, 'HH:mm:ss') !== '00:00:00';
+    return Utilities.formatDate(v, tz, hasTime ? 'yyyy/MM/dd HH:mm' : 'yyyy/MM/dd');
+  }
+  if (v === null || v === undefined) return '';
+  return String(v);
+}
+
+/**
  * 列號防呆＋自動校正：前端（all.html）會帶上它看到的列號（row）跟事項文字（expect）。
  * 該列文字跟 expect 一樣就直接用；不一樣（列號因別處刪除／排序／自動合併而位移）時，
  * 在整欄找文字完全相同的列，多個相同時取離原列號最近的一列，找不到才報錯（並附上該列現在的內容方便除錯）。
@@ -2227,7 +2243,7 @@ const ROW_TEXT_CHECKED_ACTIONS_ = [
 
 function resolveRowByText_(sheet, row, expect) {
   if (expect === undefined || expect === null || expect === '') return row;
-  const norm = function (s) { return String(s || '').replace(/\s+/g, ' ').trim(); };
+  const norm = function (s) { return cellText_(s).replace(/\s+/g, ' ').trim(); };
   const want = norm(expect);
   const lastRow = sheet.getLastRow();
   const actual = row <= lastRow ? norm(sheet.getRange(row, COL.TEXT).getValue()) : '';
@@ -2304,7 +2320,7 @@ function undoCompleteByRow(row, value) {
 function undoDeleteByRow(trashRow, expect) {
   const trashSheet = getTrashSheet_();
   const lastRow = trashSheet.getLastRow();
-  const norm = function (s) { return String(s || '').replace(/\s+/g, ' ').trim(); };
+  const norm = function (s) { return cellText_(s).replace(/\s+/g, ' ').trim(); };
   const want = norm(expect);
   let row = trashRow;
   if (!(row >= 2 && row <= lastRow && norm(trashSheet.getRange(row, COL.TEXT).getValue()) === want)) {
@@ -2351,7 +2367,7 @@ function deleteByRow(row, expect) {
  * 由下往上刪，避免刪掉一列後後面的列號位移。
  */
 function trashMultiDuplicatesOfTasks(dryRun) {
-  const norm = function (s) { return String(s || '').replace(/\s+/g, ' ').trim(); };
+  const norm = function (s) { return cellText_(s).replace(/\s+/g, ' ').trim(); };
   const taskTitles = {};
   getTodayTasksList().items.forEach(function (t) {
     const n = norm(t.text);
@@ -2461,7 +2477,7 @@ function getTrashList() {
     const deletedAt = allData[i][lastCol - 1];
     items.push({
       trashRow: i + 2,
-      text: allData[i][COL.TEXT - 1] || '',
+      text: cellText_(allData[i][COL.TEXT - 1]),
       cycle: allData[i][COL.CYCLE - 1] || '',
       note: allData[i][COL.NOTE - 1] || '',
       tag: allData[i][COL.TAG - 1] || '',

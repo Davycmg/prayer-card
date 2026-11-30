@@ -260,3 +260,7 @@ Google Tasks API 一次最多回 100 筆，`getTodayTasksList`／`getDrawState` 
 ## all.html 網絡禱告預設不唸備註、語音「完整」才唸（2026-11-29）
 
 網絡卡片朗讀預設只唸遍數＋姓名＋週期，不唸備註（`noteSpoken()`；其他來源照舊唸備註）。朗讀中說「完整」（語音指令 `voiceSpeakFull`）＝這一張設成 `speakFullItem`、打斷目前這遍，連禱從這張第 1 遍重新唸、這次含備註；只對那一張有效，沒有備註就提示。純前端，merge 進 main 就生效。dg-network `AllCard.html` 沒有語音指令，沒改。
+
+## 事項文字是日期的列刪不掉（2026-11-30 修）
+
+all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片，完成／刪除都沒效、一直留著：「表單回覆 1」某列 B 欄被試算表自動轉成日期，`getValues()` 回 Date，列清單時 JSON 變成 ISO 字串，但 `resolveRowByText_` 用 `String(Date)` 比對（另一種長字串），永遠對不上 → 動作丟錯。現在統一用 `cellText_()` 把日期格式化成 `yyyy/MM/dd`（有時間加 `HH:mm`），列清單（`getAllItems`／`getRecentItems`／`getItemsByTag`／關鍵字查詢／垃圾桶）與列號確認（`resolveRowByText_`、`undoDeleteByRow`、`trashMultiDuplicatesOfTasks`）都用它。後端靠 workflow 自動發布。
