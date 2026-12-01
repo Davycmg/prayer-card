@@ -1350,7 +1350,7 @@ function shuffleItems(items) {
   orderLineItemsByDate(items);
 }
 
-// LINE 任務隨機排序時：最新訊息比較早的排前面，同一天的仍隨機（2026-11-27）。
+// LINE 任務隨機排序時：一則照日期規則（最新訊息比較早的排前面，同一天的仍隨機）、一則完全隨機，交替（2026-11-27／12-01）。
 // 日期取備註裡最後（最新）一則「MM-dd HH:mm」（linelog 寫入格式，沒有年份：比今天晚的當成去年）。
 // 只重排 LINE 任務佔的位置，其他來源的項目位置不動（「全部」篩選時仍跟其他來源隨機交錯）。
 function lineFirstDayKey(item) {
@@ -1373,7 +1373,12 @@ function orderLineItemsByDate(items) {
   // items 已經洗過牌，穩定排序後同一天的維持隨機順序
   const lines = slots.map(i => ({ it: items[i], key: lineFirstDayKey(items[i]) }));
   lines.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  slots.forEach((pos, k) => { items[pos] = lines[k].it; });
+  // 交替（2026-12-01）：第 1、3、5…個 LINE 位置照日期規則取剩下最早的，
+  // 第 2、4、6…個位置從剩下的完全隨機抽一則
+  slots.forEach((pos, k) => {
+    const pick = k % 2 === 0 ? 0 : Math.floor(Math.random() * lines.length);
+    items[pos] = lines.splice(pick, 1)[0].it;
+  });
 }
 
 // 判斷同一句話是否在別的來源也有一份（例如 Google Tasks 跟多方禱告都各自存了一筆一樣的文字），
