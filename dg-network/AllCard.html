@@ -1533,10 +1533,10 @@ function speakableText(s) {
   return String(s || '').replace(URL_RE, '，有網址，').replace(/(，有網址，\s*)+/g, '，有網址，').replace(/^，|，$/g, '').trim();
 }
 
-// 2026-11-24 朗讀也唸週期（例如「DW每兩週」唸成「週期，每兩週」，前面的英文代碼不唸）
+// 2026-11-24 朗讀也唸週期（例如「DW每兩週」唸成「每兩週」，前面的英文代碼不唸）
 function speakableCycle(cycle) {
-  const c = String(cycle || '').replace(/^[A-Za-z]+\s*/, '').trim();
-  return c ? `週期，${c}` : '';
+  const c = String(cycle || '').replace(/^[0-9A-Za-z]+\s*/, '').trim(); // 代碼如 DW、3Y、10Y 不唸
+  return c; // 2026-11-28 「週期」兩個字不唸，只唸「每兩週」
 }
 function joinSpeak(parts) {
   return parts.filter(Boolean).join('。');

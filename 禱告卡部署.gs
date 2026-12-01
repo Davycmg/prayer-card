@@ -28,7 +28,8 @@ const CYCLE_MAP = {
 };
 
 const TAG_MAP = {
-  'G': 'G工作日', 'W': 'W週末', 'F': 'F家庭會議', 'A': 'A安祺禱告', 'AI': 'A安祺輸入'
+  // G工作日／W週末 2026-11-28 廢棄
+  'F': 'F家庭會議', 'A': 'A安祺禱告', 'AI': 'A安祺輸入'
 };
 
 // 各週期對應的天數區間，用來把同週期的項目均勻分散到不同天
@@ -400,9 +401,52 @@ function copyTextToDefaultTaskList_(title, notes, logLabel) {
  * 如果標籤本來就已經是task預設清單，要用下方 copyCurrentRowToTasks 的手動按鈕才能再次複製。
  */
 function copyToDefaultTaskListIfTagged_(sheet, row) {
-  const tagVal = sheet.getRange(row, COL.TAG).getValue().toString().trim();
-  if (tagVal !== 'task預設清單') return false;
-  return copyRowToDefaultTaskList_(sheet, row);
+  // 2026-11-28 廢棄「task預設清單」標籤：改成這個標籤不再自動複製，要複製用 copyCurrentRowToTasks 的按鈕
+  return false;
+}
+
+/**
+ * 廢棄的標籤：H 欄是這些值的格子全部清空。
+ * 2026-11-28 先廢棄「task預設清單」（太多了），同日再廢棄「G工作日」「W週末」「進網絡」。
+ * 部署後第一次有人打 API（例如 workflow 的冒煙測試）時自動跑一次（指令碼屬性 DEPRECATED_TAGS_CLEARED_KEY_ 記錄已跑過，
+ * 之後再加廢棄標籤要換一個 key 才會再跑），也可以在編輯器手動執行 clearDeprecatedTags()。
+ * 注意：「表單回覆 1」若套了篩選，被藏起來的列寫入會被默默丟掉，清不到的數量會印在 log。
+ */
+const DEPRECATED_TAGS_ = ['task預設清單', 'G工作日', 'W週末', '進網絡'];
+const DEPRECATED_TAGS_CLEARED_KEY_ = 'DEPRECATED_TAGS_CLEARED_20261128B';
+
+function clearDeprecatedTags() {
+  const sheet = getSheet_();
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return { cleared: 0, remaining: 0 };
+  const colLetter = String.fromCharCode(64 + COL.TAG);
+  const read = () => sheet.getRange(2, COL.TAG, lastRow - 1, 1).getValues()
+    .map((r, i) => (DEPRECATED_TAGS_.indexOf((r[0] || '').toString().trim()) !== -1 ? colLetter + (i + 2) : null))
+    .filter(Boolean);
+  const cells = read();
+  if (cells.length > 0) {
+    sheet.getRangeList(cells).clearContent();
+    SpreadsheetApp.flush();
+  }
+  const remaining = cells.length > 0 ? read().length : 0;
+  console.log('清除廢棄標籤（' + DEPRECATED_TAGS_.join('、') + '）：找到 ' + cells.length + ' 格，剩 ' + remaining + ' 格沒清掉');
+  return { cleared: cells.length - remaining, remaining: remaining };
+}
+
+function clearDeprecatedTagsOnce_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(DEPRECATED_TAGS_CLEARED_KEY_)) return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    if (props.getProperty(DEPRECATED_TAGS_CLEARED_KEY_)) return;
+    props.setProperty(DEPRECATED_TAGS_CLEARED_KEY_, new Date().toISOString());
+    clearDeprecatedTags();
+  } catch (err) {
+    console.log('清除廢棄標籤失敗：' + err);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
@@ -967,6 +1011,7 @@ function doGet(e) {
   }
 
   const action = (e.parameter.action || 'getAllItems');
+  clearDeprecatedTagsOnce_();
   let result;
   try {
     // 用列號操作「表單回覆 1」的動作：前端有帶 expect（它看到的事項文字）時，先用文字確認／找回正確的列，
@@ -1210,13 +1255,16 @@ function getTagList() {
  */
 const QUOTED_WORD_REGEX_ = /["“”＂〝〞‟„]([^"“”＂〝〞‟„\r\n]{1,15})["“”＂〝〞‟„]/g;
 
+// 廢棄的引號標籤：事項文字裡有引號包起來，但不要當成標籤列出（文字本身不動）
+const DEPRECATED_QUOTED_WORDS_ = ['/content/drive'];
+
 function extractQuotedWords_(text, set) {
   const str = (text || '').toString();
   QUOTED_WORD_REGEX_.lastIndex = 0;
   let m;
   while ((m = QUOTED_WORD_REGEX_.exec(str)) !== null) {
     const w = m[1].trim();
-    if (w) set.add(w);
+    if (w && DEPRECATED_QUOTED_WORDS_.indexOf(w) === -1) set.add(w);
   }
 }
 
@@ -2018,7 +2066,7 @@ function getAllItems() {
     if (include) {
       items.push({
         row: i + 2, // 實際工作表列號，前端用這個定位，不受清單重新排序影響
-        text: allData[i][COL.TEXT - 1] || '',
+        text: cellText_(allData[i][COL.TEXT - 1]),
         cycle: allData[i][COL.CYCLE - 1] || '',
         note: allData[i][COL.NOTE - 1] || '',
         tag: allData[i][COL.TAG - 1] || ''
@@ -2045,7 +2093,7 @@ function getRecentItems(limit) {
 
   const rows = [];
   for (let i = 0; i < data.length; i++) {
-    const text = (data[i][COL.TEXT - 1] || '').toString();
+    const text = cellText_(data[i][COL.TEXT - 1]);
     if (!text.trim()) continue;
     const ts = data[i][0];
     const hasTs = ts instanceof Date && !isNaN(ts.getTime());
@@ -2059,7 +2107,7 @@ function getRecentItems(limit) {
     const isValidDate = dateVal instanceof Date && !isNaN(dateVal.getTime());
     return {
       row: r.i + 2,
-      text: (d[COL.TEXT - 1] || '').toString(),
+      text: cellText_(d[COL.TEXT - 1]),
       cycle: d[COL.CYCLE - 1] || '',
       note: d[COL.NOTE - 1] || '',
       tag: d[COL.TAG - 1] || '',
@@ -2115,7 +2163,7 @@ function getItemsByTag(tag, includeAll) {
 
     items.push({
       row: i + 2,
-      text: allData[i][COL.TEXT - 1] || '',
+      text: cellText_(allData[i][COL.TEXT - 1]),
       cycle: allData[i][COL.CYCLE - 1] || '',
       note: allData[i][COL.NOTE - 1] || '',
       tag: allData[i][COL.TAG - 1] || '',
@@ -2147,7 +2195,7 @@ function searchItems(keyword) {
 
   const items = [];
   for (let i = 0; i < allData.length; i++) {
-    const text = (allData[i][COL.TEXT - 1] || '').toString();
+    const text = cellText_(allData[i][COL.TEXT - 1]);
     if (text.toLowerCase().indexOf(trimmedKeyword) === -1) continue;
 
     const dateVal = allData[i][COL.DATE - 1];
@@ -2167,6 +2215,22 @@ function searchItems(keyword) {
 }
 
 /**
+ * 儲存格值轉成文字（2026-11-30）：事項文字（B欄）被試算表自動轉成日期時，
+ * getValues() 回 Date，JSON 會變成 "2026-12-15T16:00:00.000Z"，
+ * 而列號確認用 String(Date) 又是另一種長字串，兩邊對不上 → 完成／刪除一直失敗、項目永遠留在清單。
+ * 統一把 Date 格式化成 yyyy/MM/dd（有時間再加 HH:mm），列清單跟比對都用這個。
+ */
+function cellText_(v) {
+  if (v instanceof Date && !isNaN(v.getTime())) {
+    const tz = Session.getScriptTimeZone();
+    const hasTime = Utilities.formatDate(v, tz, 'HH:mm:ss') !== '00:00:00';
+    return Utilities.formatDate(v, tz, hasTime ? 'yyyy/MM/dd HH:mm' : 'yyyy/MM/dd');
+  }
+  if (v === null || v === undefined) return '';
+  return String(v);
+}
+
+/**
  * 列號防呆＋自動校正：前端（all.html）會帶上它看到的列號（row）跟事項文字（expect）。
  * 該列文字跟 expect 一樣就直接用；不一樣（列號因別處刪除／排序／自動合併而位移）時，
  * 在整欄找文字完全相同的列，多個相同時取離原列號最近的一列，找不到才報錯（並附上該列現在的內容方便除錯）。
@@ -2179,7 +2243,7 @@ const ROW_TEXT_CHECKED_ACTIONS_ = [
 
 function resolveRowByText_(sheet, row, expect) {
   if (expect === undefined || expect === null || expect === '') return row;
-  const norm = function (s) { return String(s || '').replace(/\s+/g, ' ').trim(); };
+  const norm = function (s) { return cellText_(s).replace(/\s+/g, ' ').trim(); };
   const want = norm(expect);
   const lastRow = sheet.getLastRow();
   const actual = row <= lastRow ? norm(sheet.getRange(row, COL.TEXT).getValue()) : '';
@@ -2256,7 +2320,7 @@ function undoCompleteByRow(row, value) {
 function undoDeleteByRow(trashRow, expect) {
   const trashSheet = getTrashSheet_();
   const lastRow = trashSheet.getLastRow();
-  const norm = function (s) { return String(s || '').replace(/\s+/g, ' ').trim(); };
+  const norm = function (s) { return cellText_(s).replace(/\s+/g, ' ').trim(); };
   const want = norm(expect);
   let row = trashRow;
   if (!(row >= 2 && row <= lastRow && norm(trashSheet.getRange(row, COL.TEXT).getValue()) === want)) {
@@ -2303,7 +2367,7 @@ function deleteByRow(row, expect) {
  * 由下往上刪，避免刪掉一列後後面的列號位移。
  */
 function trashMultiDuplicatesOfTasks(dryRun) {
-  const norm = function (s) { return String(s || '').replace(/\s+/g, ' ').trim(); };
+  const norm = function (s) { return cellText_(s).replace(/\s+/g, ' ').trim(); };
   const taskTitles = {};
   getTodayTasksList().items.forEach(function (t) {
     const n = norm(t.text);
@@ -2413,7 +2477,7 @@ function getTrashList() {
     const deletedAt = allData[i][lastCol - 1];
     items.push({
       trashRow: i + 2,
-      text: allData[i][COL.TEXT - 1] || '',
+      text: cellText_(allData[i][COL.TEXT - 1]),
       cycle: allData[i][COL.CYCLE - 1] || '',
       note: allData[i][COL.NOTE - 1] || '',
       tag: allData[i][COL.TAG - 1] || '',
@@ -2500,7 +2564,7 @@ function updateFieldByRow(row, col, value) {
       return { success: true, row: row, exported: true, oldValue: oldValue };
     }
 
-    // task預設清單標籤 → 複製到Tasks預設清單（只在「切換成」這個值那一刻觸發一次）
+    // task預設清單標籤 → 2026-11-28 已廢棄，copyToDefaultTaskListIfTagged_ 一律回 false
     const copied = copyToDefaultTaskListIfTagged_(sheet, row);
     if (copied) {
       return { success: true, row: row, copied: true, oldValue: oldValue };
@@ -2595,7 +2659,7 @@ function isSkippedTaskImportTitle_(title) {
 function importGoogleTasksToday_() {
   const sheet = getSheet_();
   const lastRow = sheet.getLastRow();
-  const IMPORT_TAG = 'task預設清單';
+  // 2026-11-28 起不再打「task預設清單」標籤（已廢棄）
 
   // 建立「事項名稱→列號」對照表，用來判斷是否已存在
   const existingMap = {};
@@ -2637,13 +2701,6 @@ function importGoogleTasksToday_() {
       dateCell.setValue(today);
       dateCell.setNumberFormat('yyyy/MM/dd');
 
-      // 只有H欄原本是空白時才補標籤，已經有其他標籤的話維持原樣不覆蓋
-      const tagCell = sheet.getRange(row, COL.TAG);
-      const existingTag = (tagCell.getValue() || '').toString().trim();
-      if (!existingTag) {
-        tagCell.setValue(IMPORT_TAG);
-      }
-
       if (prefixInfo) {
         sheet.getRange(row, COL.CYCLE).setValue(prefixInfo.cycle);
       }
@@ -2656,7 +2713,6 @@ function importGoogleTasksToday_() {
       const dateCell = sheet.getRange(newRow, COL.DATE);
       dateCell.setValue(today);
       dateCell.setNumberFormat('yyyy/MM/dd');
-      sheet.getRange(newRow, COL.TAG).setValue(IMPORT_TAG);   // 新增列一定是空白，直接打標籤
       if (prefixInfo) {
         sheet.getRange(newRow, COL.CYCLE).setValue(prefixInfo.cycle);
       }

@@ -220,7 +220,7 @@ all.html 與 `AllCard.html`（同一份 Zephyr 程式）：備註很長時以前
 
 ## 朗讀唸週期、遍數改在前面（2026-11-24）
 
-all.html 與 `AllCard.html`：朗讀內容＝遍數（1～7）→ 卡片文字 → 備註 → 「週期，每兩週」（`speakableCycle()`，週期值前面的英文代碼如 `DW` 不唸；只有畫面上週期欄有顯示且有值才唸）。遍數以前接在最後，現在 `speakOnePass` 先播遍數再播內容；內建語音也是「N。內容」。`textOfItem()`（預抓下一張）同樣含週期。
+all.html 與 `AllCard.html`：朗讀內容＝遍數（1～7）→ 卡片文字 → 備註 → 週期「每兩週」（2026-11-28 起不唸「週期」兩個字；`speakableCycle()`，週期值前面的英文代碼如 `DW` 不唸；只有畫面上週期欄有顯示且有值才唸）。遍數以前接在最後，現在 `speakOnePass` 先播遍數再播內容；內建語音也是「N。內容」。`textOfItem()`（預抓下一張）同樣含週期。
 
 ## share.html「存到 PUSH」：LINE 分享 → 表單回覆 1（2026-11-24）
 
@@ -237,3 +237,30 @@ Google Tasks API 一次最多回 100 筆，`getTodayTasksList`／`getDrawState` 
 ## all.html LINE 任務隨機排序：早發來的優先（2026-11-27）
 
 「隨機排序」開著時，LINE 任務（`isLinelogTask`）先跟大家一起洗牌，再由 `orderLineItemsByDate()` 只重排 LINE 任務佔的位置：依備註裡最後（最新）一則 `MM-dd HH:mm` 的日期由舊到新（使用者指定用最新訊息，不是最早那則）（沒有年份，比今天晚的當成去年；找不到日期排最後），同一天的維持洗牌後的隨機順序。其他來源的位置不動，所以「全部」篩選時 LINE 仍跟其他來源交錯。純前端，merge 進 main 就生效。
+
+## 廢棄「task預設清單」標籤（2026-11-28）
+
+使用者嫌這個標籤太多，整個廢棄：
+- 週末 05:00 的 `importGoogleTasksToday_()` 照樣把 Google Tasks 預設清單匯入「表單回覆 1」（新增列／把既有列日期改成今天），但**不再打標籤**。
+- 標籤改成 `task預設清單` 不再自動複製到 Google Tasks（`copyToDefaultTaskListIfTagged_` 一律回 false）；要複製用 index.html 的「📋 複製到 Google Tasks 預設清單」按鈕（`copyCurrentRowToTasks`，跟標籤無關）。
+- 既有的標籤由 `clearDeprecatedTagsOnce_()` 清空：部署後第一次有人打 `doGet`（workflow 冒煙測試就會）自動跑一次，指令碼屬性 `DEPRECATED_TAGS_CLEARED_KEY_` 記錄已跑過（之後再加廢棄標籤要換 key）。清完後沒有列在用，自訂標籤清單會由 `pruneUnusedCustomTags_()` 自動拿掉。「表單回覆 1」有套篩選的話，被藏起來的列清不到（log 會印剩幾格），拿掉篩選後在編輯器手動執行 `clearDeprecatedTags()` 再清一次。
+
+同日再廢棄「G工作日」「W週末」（原本是內建標籤，從所有頁面的 `TAG_MAP`、home.html `RECENT_TAGS`、share.html 選單、`程式碼.gs` Sheet 版的資料驗證／對照表／縮寫都拿掉，打 `G`／`W` 不再轉成標籤）和自訂標籤「進網絡」，清空方式同上（`DEPRECATED_TAGS_`）。注意：「💼 工作日」「🛌 週末」按鈕（搬 Google Tasks 清單，`工作日清單.gs`）和週期「W每週」跟這兩個標籤無關，照舊。
+
+引號標籤 `"/content/drive"`（事項文字裡的程式碼片段）同日也廢棄：不是 H 欄標籤，所以不清試算表，而是在 `extractQuotedWords_()` 用 `DEPRECATED_QUOTED_WORDS_` 排除，不再出現在 query.html 標籤選單；事項文字本身不動。之後要廢棄其他引號標籤就加進這個陣列。
+
+## all.html 網絡禱告也有「禱告更多／更少」（2026-11-29）
+
+使用者回報網絡卡片說「更多」「更少」沒反應：原因是這兩顆按鈕以前只在多方禱告顯示，語音指令遇到按鈕沒顯示就不做。現在網絡卡片也顯示，`shiftCycleAndComplete()` 依來源選週期順序（網絡用 `NETWORK_CYCLE_OPTIONS`，多方用 `CYCLE_ORDER`）與 API（網絡打 dg-network 的 `updateCycleByRow`→`completeByRow`）。純前端，merge 進 main 就生效。
+
+## all.html「✂️ 分割」多方禱告（2026-11-29）
+
+多方禱告卡片文字框右上（AI整理旁）多一顆「✂️ 分割」：依句點（全形「。」「．」、半形「.」但後面接英數字的不算，避免切到網址／小數）把文字拆成多個禱告，先 `confirm` 預覽。第 1 句留在原本那一列（走一般改文字，可在操作歷程復原），其餘每句打後端既有的 `addItem`（沿用原本的週期、標籤、備註）新增一列，並插在目前這項後面、接著就會看到。新增的那幾列沒有提供復原，要拿掉就用刪除。純前端，merge 進 main 就生效。
+
+## all.html 網絡禱告預設不唸備註、語音「完整」才唸（2026-11-29）
+
+網絡卡片朗讀預設只唸遍數＋姓名＋週期，不唸備註（`noteSpoken()`；其他來源照舊唸備註）。朗讀中說「完整」（語音指令 `voiceSpeakFull`）＝這一張設成 `speakFullItem`、打斷目前這遍，連禱從這張第 1 遍重新唸、這次含備註；只對那一張有效，沒有備註就提示。純前端，merge 進 main 就生效。dg-network `AllCard.html` 沒有語音指令，沒改。
+
+## 事項文字是日期的列刪不掉（2026-11-30 修）
+
+all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片，完成／刪除都沒效、一直留著：「表單回覆 1」某列 B 欄被試算表自動轉成日期，`getValues()` 回 Date，列清單時 JSON 變成 ISO 字串，但 `resolveRowByText_` 用 `String(Date)` 比對（另一種長字串），永遠對不上 → 動作丟錯。現在統一用 `cellText_()` 把日期格式化成 `yyyy/MM/dd`（有時間加 `HH:mm`），列清單（`getAllItems`／`getRecentItems`／`getItemsByTag`／關鍵字查詢／垃圾桶）與列號確認（`resolveRowByText_`、`undoDeleteByRow`、`trashMultiDuplicatesOfTasks`）都用它。後端靠 workflow 自動發布。

@@ -318,6 +318,7 @@
   <textarea class="prayer-text" id="itemText" placeholder="今天沒有待代禱的項目"></textarea>
   <div class="ai-row" id="aiRow" style="display:none;">
     <button type="button" id="aiCreditBtn" title="檢查 Claude API key 與儲值">💳 查儲值</button>
+    <button type="button" id="splitBtn" style="display:none;">✂️ 分割</button>
     <button type="button" id="aiTidyBtn">✨ AI整理</button>
   </div>
   <div class="readonly-hint" id="readonlyHint" style="display:none;">這個來源的文字唯讀</div>
@@ -414,7 +415,7 @@
     <input type="checkbox" id="voiceCmdToggle" checked>
     <span class="slider"></span>
   </label>
-  <span>🎤 朗讀時聽語音指令（更多／更少／完成／下一項／安祺／停止）</span>
+  <span>🎤 朗讀時聽語音指令（更多／更少／完成／下一項／安祺／停止／完整）</span>
 </div>
 <div class="toggle-row" id="voiceCmdHeard" style="display:none; margin-top:4px;"></div>
 
@@ -516,7 +517,7 @@ const CYCLE_MAP = {
   'M': 'M每月', '2M': '2M每兩個月', 'S': 'S每季', 'HY': 'HY每半年', 'Y': 'Y每年',
   '3Y': '3Y每三年', '10Y': '10Y每十年'
 };
-const TAG_MAP = { 'G': 'G工作日', 'W': 'W週末', 'F': 'F家庭會議', 'A': 'A安祺禱告', 'AI': 'A安祺輸入' };
+const TAG_MAP = { 'F': 'F家庭會議', 'A': 'A安祺禱告', 'AI': 'A安祺輸入' }; // G工作日／W週末 2026-11-28 廢棄
 const WEEKDAY_MAP = {
   '週一': '週一', '週二': '週二', '週三': '週三', '週四': '週四',
   '週五': '週五', '週六': '週六', '週日': '週日'
@@ -1562,6 +1563,7 @@ function renderFromView(pos) {
   el.itemText.readOnly = !config.text.editable;
   el.readonlyHint.style.display = config.text.editable ? 'none' : 'block';
   document.getElementById('aiRow').style.display = config.text.editable && !config.text.noAi ? 'flex' : 'none';
+  document.getElementById('splitBtn').style.display = item.source === 'multi' ? '' : 'none';
 
   // 只有網絡禱告的備註可以編輯、內容通常也比較長，才需要一大格；其他來源備註大多是空的，
   // 顯示一個空的大格子只會把下面的按鈕往下擠，不能編輯又沒內容的話乾脆整欄隱藏。
@@ -1609,7 +1611,8 @@ function renderFromView(pos) {
   el.weekendBtn.style.display = isTask ? '' : 'none';
   el.addToNetworkBtn.style.display = isTask ? '' : 'none';
   [el.copyToTasksBtn, el.setWeekdayBtn, el.setWeekendBtn].forEach(b => { b.style.display = isMulti ? '' : 'none'; });
-  el.prayMoreLessRow.style.display = isMulti ? 'flex' : 'none';
+  // 2026-11-29 網絡禱告也有「禱告更多／更少」（語音指令「更多」「更少」也才有作用）
+  el.prayMoreLessRow.style.display = (isMulti || item.source === 'network') ? 'flex' : 'none';
 
   // 匯出到表單回覆1：只有「習慣」「網絡」這兩個來源本來就不是表單回覆1，才需要這個「搬過去」的按鈕
   // （多方禱告本身就是表單回覆1，待辦是即時抓 Google Tasks，都不適用）
@@ -1795,6 +1798,49 @@ document.getElementById('aiTidyBtn').addEventListener('click', async () => {
   } finally {
     btn.disabled = false;
     btn.textContent = '✨ AI整理';
+  }
+});
+
+// ✂️ 分割（2026-11-29）：多方禱告的文字依句點拆成好幾個禱告。
+// 第一句留在原本這一列（走一般改文字流程，可在操作歷程復原），其餘每句用 addItem 新增一列，
+// 沿用原本的週期／標籤／備註；新的幾項插在目前這項後面，接著就會看到。
+// 句點：全形「。」「．」、半形「.」（後面不是英數字，避免切到網址、小數）。
+function splitPrayerText(text) {
+  return String(text || '').split(/。|．|\.(?![A-Za-z0-9])/).map(t => t.trim()).filter(Boolean);
+}
+document.getElementById('splitBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('splitBtn');
+  const item = currentItem();
+  const config = currentConfig();
+  if (!item || item.source !== 'multi' || !config) return;
+  const parts = splitPrayerText(el.itemText.value);
+  if (parts.length < 2) { showStatus('沒有句點可以分割', true); return; }
+  if (!confirm('分割成 ' + parts.length + ' 個禱告：\n\n' + parts.map((t, i) => (i + 1) + '. ' + t).join('\n') +
+    '\n\n第 1 個留在原本這一項，其餘新增（週期、標籤、備註沿用）。確定嗎？')) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  btn.disabled = true;
+  el.itemText.value = parts[0];
+  flushSave(item, config, 'text', parts[0]);
+  const rest = parts.slice(1);
+  let added = 0;
+  try {
+    for (const text of rest) {
+      const r = await apiCallWithRetry(MULTI_API_URL, {
+        action: 'addItem', text, cycle: item.cycle || '', note: item.note || '', tag: item.tag || ''
+      });
+      const newItem = { source: 'multi', row: r.row, text, cycle: item.cycle || '', tag: item.tag || '', note: item.note || '' };
+      allItems.push(newItem);
+      const pos = viewItems.indexOf(item);
+      viewItems.splice(pos === -1 ? viewItems.length : pos + 1 + added, 0, newItem);
+      added++;
+    }
+    showStatus('已分割成 ' + parts.length + ' 個禱告 ✓（新的 ' + added + ' 個接在這一項後面）');
+  } catch (err) {
+    showStatus('分割到一半失敗（已新增 ' + added + '／' + rest.length + ' 個）：' + err.message, true);
+  } finally {
+    btn.disabled = false;
+    if (currentItem() === item) renderFromView(viewItems.indexOf(item));
   }
 });
 
@@ -2316,15 +2362,18 @@ el.prayMoreBtn.addEventListener('click', () => shiftCycleAndComplete(-1));
 el.prayLessBtn.addEventListener('click', () => shiftCycleAndComplete(1));
 function shiftCycleAndComplete(direction) {
   const item = currentItem();
-  if (!item || item.source !== 'multi') return;
+  if (!item || (item.source !== 'multi' && item.source !== 'network')) return;
 
-  const idx = CYCLE_ORDER.findIndex(code => CYCLE_MAP[code] === item.cycle);
+  // 多方禱告用 CYCLE_ORDER（表單回覆1 的週期值）；網絡禱告用 dg-network 的週期選項（由密到疏同一順序）
+  const order = item.source === 'network' ? NETWORK_CYCLE_OPTIONS : CYCLE_ORDER.map(code => CYCLE_MAP[code]);
+  const apiUrl = item.source === 'network' ? NETWORK_API_URL : MULTI_API_URL;
+  const idx = order.indexOf(item.cycle);
   if (idx === -1) { showStatus('週期是空的（紅色），請先在上面選好週期才能用這個按鈕', true); return; }
   const newIdx = idx + direction;
   if (newIdx < 0) { showStatus('已經是最密集的週期了'); return; }
-  if (newIdx >= CYCLE_ORDER.length) { showStatus('已經是最疏鬆的週期了'); return; }
+  if (newIdx >= order.length) { showStatus('已經是最疏鬆的週期了'); return; }
 
-  const newCycle = CYCLE_MAP[CYCLE_ORDER[newIdx]];
+  const newCycle = order[newIdx];
   const row = item.row;
   if (!completionAllowed()) return;
 
@@ -2332,8 +2381,8 @@ function shiftCycleAndComplete(direction) {
   removeItemFromLists(item);
   showStatus('週期已調整為「' + newCycle + '」，已完成');
 
-  apiCallWithRetry(MULTI_API_URL, { action: 'updateCycleByRow', row: row, value: newCycle, expect: item.text })
-    .then(() => apiCallWithRetry(MULTI_API_URL, { action: 'completeByRow', row: row, expect: item.text }))
+  apiCallWithRetry(apiUrl, { action: 'updateCycleByRow', row: row, value: newCycle, expect: item.text })
+    .then(() => apiCallWithRetry(apiUrl, { action: 'completeByRow', row: row, expect: item.text }))
     .catch(err => {
       showStatus('同步失敗，請檢查網路：' + err.message, true);
       allItems.push(item);
@@ -2815,25 +2864,31 @@ function speakableText(s) {
   return String(s || '').replace(URL_RE, '，有網址，').replace(/(，有網址，\s*)+/g, '，有網址，').replace(/^，|，$/g, '').trim();
 }
 
-// 2026-11-24 朗讀也唸週期（例如「DW每兩週」唸成「週期，每兩週」，前面的英文代碼不唸）
+// 2026-11-24 朗讀也唸週期（例如「DW每兩週」唸成「每兩週」，前面的英文代碼不唸）
 function speakableCycle(cycle) {
-  const c = String(cycle || '').replace(/^[A-Za-z]+\s*/, '').trim();
-  return c ? `週期，${c}` : '';
+  const c = String(cycle || '').replace(/^[0-9A-Za-z]+\s*/, '').trim(); // 代碼如 DW、3Y、10Y 不唸
+  return c; // 2026-11-28 「週期」兩個字不唸，只唸「每兩週」
 }
 function joinSpeak(parts) {
   return parts.filter(Boolean).join('。');
 }
 
+// 2026-11-29 網絡禱告預設不唸備註，朗讀中說「完整」才把這一張的備註也唸出來（只對那一張有效）
+let speakFullItem = null;
+function noteSpoken(item) {
+  return !!item && (item.source !== 'network' || speakFullItem === item);
+}
+
 function textOfItem(item) {
   if (!item) return '';
-  return joinSpeak([speakableText(item.text), speakableText(item.note), speakableCycle(item.cycle)]);
+  return joinSpeak([speakableText(item.text), noteSpoken(item) ? speakableText(item.note) : '', speakableCycle(item.cycle)]);
 }
 
 // 朗讀內容＝卡片文字＋備註（2026-11-12：網絡禱告等有備註的項目，備註也要一起唸）。
 // 用畫面上的備註框，所以可編輯備註改到一半也會唸最新內容；沒顯示備註就只唸文字。
 function speakTextOfCard() {
   const text = speakableText(el.itemText.value);
-  const note = el.noteText.style.display !== 'none' ? speakableText(el.noteText.value) : '';
+  const note = el.noteText.style.display !== 'none' && noteSpoken(currentItem()) ? speakableText(el.noteText.value) : '';
   const cycle = el.cycleRow.style.display !== 'none' ? speakableCycle(el.cycleSelect.value) : '';
   return joinSpeak([text, note, cycle]);
 }
@@ -2971,6 +3026,7 @@ const VOICE_COMMANDS = [
   { name: '安祺', re: /安[祺琪其旗棋淇騏奇齊齐]/, run: voiceSetAnchiTag },
   { name: '停止', re: /停止|暫停|暂停/, btn: () => el.speakBtn },
   { name: '下一項', re: /下一[項项個个則则條条]|^下一$/, btn: () => el.nextBtn },
+  { name: '完整', re: /完整/, run: voiceSpeakFull },
   { name: '完成', re: /完成/, btn: () => el.completeBtn },
 ];
 const el_voiceCmdToggle = document.getElementById('voiceCmdToggle');
@@ -2992,6 +3048,16 @@ el_voiceCmdToggle.addEventListener('change', () => {
 function showVoiceHeard(msg) {
   el_voiceCmdHeard.textContent = msg;
   el_voiceCmdHeard.style.display = msg ? 'flex' : 'none';
+}
+
+// 「完整」：這一張連備註一起唸，從第 1 遍重新開始
+function voiceSpeakFull() {
+  const item = currentItem();
+  if (!item) return;
+  if (!String(item.note || '').trim()) { showStatus('這一項沒有備註'); return; }
+  speakFullItem = item;
+  stopSpeakingIfNeeded(); // 打斷目前這遍，連禱會接著從這張重新唸（這次含備註）
+  showStatus('完整朗讀（含備註）');
 }
 
 function voiceSetAnchiTag() {
