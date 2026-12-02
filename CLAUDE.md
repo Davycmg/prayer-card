@@ -264,3 +264,7 @@ Google Tasks API 一次最多回 100 筆，`getTodayTasksList`／`getDrawState` 
 ## 事項文字是日期的列刪不掉（2026-11-30 修）
 
 all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片，完成／刪除都沒效、一直留著：「表單回覆 1」某列 B 欄被試算表自動轉成日期，`getValues()` 回 Date，列清單時 JSON 變成 ISO 字串，但 `resolveRowByText_` 用 `String(Date)` 比對（另一種長字串），永遠對不上 → 動作丟錯。現在統一用 `cellText_()` 把日期格式化成 `yyyy/MM/dd`（有時間加 `HH:mm`），列清單（`getAllItems`／`getRecentItems`／`getItemsByTag`／關鍵字查詢／垃圾桶）與列號確認（`resolveRowByText_`、`undoDeleteByRow`、`trashMultiDuplicatesOfTasks`）都用它。後端靠 workflow 自動發布。
+
+## LINE 任務同一人分成兩張卡片 → 收到新訊息時自動合併（2026-12-02）
+
+使用者回報 all.html 同一個人（`1 呂信偉TONY-AI應用教練25：…`）出現兩張 LINE 卡片：一張是 11-20～11-21 的訊息，另一張從 11-26 開始。原因：`doPost` 只在**預設清單的未完成任務**裡找同一個人的任務，原本那張暫時不在（被「💼 工作日／🛌 週末」搬到別的清單、或被完成）時有新訊息，就只能開新任務；之後原本那張又回到預設清單（搬回來、操作歷程「復原」完成）就變成兩張。現在 `doPost` 處理完訊息後呼叫 `linelogMergeTouched_()`：這次有新訊息的對象如果有 2 個以上未完成任務，用 `linelogMergeGroup_()` 合併（訊息依 `MM-dd HH:mm` 時間排序、去重，標題用最新訊息那個任務的，優先保留最新的任務，其餘刪除），用 doPost 一開始抓的清單、不多打 list API，失敗只記 log。「🔗 合併 LINE 通知待辦」按鈕（`linelogMergeExisting()`）也改用同一個 `linelogMergeGroup_()`（訊息改成依時間排序）。已經分成兩張的，下一則該對象的 LINE 訊息進來時就會自動合併，或直接按合併按鈕。後端靠 workflow 自動發布。

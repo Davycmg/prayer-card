@@ -58,10 +58,12 @@ function doPost(e) {
     var all = linelogListOpen_();
     var blacklist = linelogApplyBlockRules_(all);
     var open = linelogLoadOpenTasks_(all);
+    var touched = {};
     rows.forEach(function (r) {
-      if (!linelogIsBlocked_(blacklist, r)) linelogAddMessage_(open, r);
+      if (!linelogIsBlocked_(blacklist, r)) touched[linelogAddMessage_(open, r)] = true;
       done++;                                            // 被擋的也算處理完，App 才不會重送
     });
+    linelogMergeTouched_(all, open, touched);
     return linelogOut_({ ok: true, count: done });
   } catch (err) {
     // done = 已成功處理的筆數，App 會據此避免重試時重複建立
@@ -354,6 +356,43 @@ function linelogAddMessage_(open, r) {
     }, [1000, 3000]);
   }
   linelogCachePutTask_(who, open[who]);
+  return who;
+}
+
+/**
+ * 同一個好友／群組有兩個以上未完成的 LINE 任務時，收到新訊息後自動合併成一個（2026-12-02）。
+ * 會分成兩張的情況：原本的任務暫時不在預設清單（被搬到工作日／週末等清單、或已完成）時有新訊息進來，
+ * 這時只能開新任務；之後原本那個又回到預設清單（搬回來、操作歷程「復原」完成），就變成同一個人兩張卡片。
+ * 只處理這次有新訊息的對象，用 doPost 一開始抓的清單（不多打 list API）。失敗只記 log，不影響訊息寫入。
+ */
+function linelogMergeTouched_(all, open, touched) {
+  Object.keys(touched).forEach(function (who) {
+    try {
+      var cur = open[who];
+      var g = [];
+      var seenId = {};
+      if (cur && cur.id) {
+        g.push({ t: cur, key: linelogKeyOf_(cur.title) || who });
+        seenId[cur.id] = true;
+      }
+      all.forEach(function (t) {
+        if (seenId[t.id]) return;
+        var key = linelogKeyOf_(t.title);
+        if (!key || linelogGroupKey_(key) !== who) return;
+        seenId[t.id] = true;
+        g.push({ t: t, key: key });
+      });
+      if (g.length < 2) return;
+      var res = linelogMergeGroup_(who, g, [1000, 3000]);
+      if (res && res.keep) {
+        open[who] = res.keep;
+        linelogCachePutTask_(who, res.keep);
+        console.log('自動合併：' + who + '（' + g.length + ' → ' + (1 + res.left) + '）');
+      }
+    } catch (err) {
+      console.log('自動合併失敗：' + who + '：' + err);
+    }
+  });
 }
 
 // 保留第一行（標頭），超過長度就丟最舊的訊息
@@ -434,60 +473,113 @@ function linelogMergeExisting() {
     if (more || Date.now() - start > 270000) { more = true; return; }
     var g = groups[gk];
     if (g.length < 2) return;
-    var isGroup = gk.charAt(0) === '[';
-    var chatName = isGroup ? gk.slice(1, -1) : '';
-    var header = null;
-    var lines = [];
-    var seen = {};
-    function add(line) {
-      if (!seen[line]) { seen[line] = true; lines.push(line); }
-    }
-    g.slice().reverse().forEach(function (item) {        // 舊 → 新
-      var p = linelogParseTask_(item.t, item.key, gk);
-      header = header || p.header;
-      p.lines.forEach(add);
-    });
-    while ((header + '\n' + lines.join('\n')).length > LINELOG_MAX_NOTES && lines.length > 1) lines.shift();
-    // 清單最上面＝最新，優先保留它；但由其他 Apps Script 專案（例如 prayer-card）建立的任務，
-    // 這個專案改不動（The caller does not have permission），就往下找第一個改得動的
-    var keep = null;
-    for (var i = 0; i < g.length && !keep; i++) {
-      var cand = g[i];
-      var upd = { notes: header + '\n' + lines.join('\n') };
-      if (isGroup && cand.key !== gk) {                  // 標題改成新格式「1 [群組]：寄件者：訊息」
-        var rest = cand.t.title.substring(cand.t.title.indexOf(LINELOG_SEP) + 1);
-        var kp = cand.key.substring(gk.length).trim();
-        upd.title = (LINELOG_PREFIX + gk + LINELOG_SEP + (kp && kp !== chatName ? kp + LINELOG_SEP : '') + rest).substring(0, 1000);
-      }
-      try {
-        linelogRetry_(function () {
-          return Tasks.Tasks.patch(upd, '@default', cand.t.id);
-        }, WAIT);
-        keep = cand;
-      } catch (err) {
-        if (!linelogIsNoPermission_(err)) throw err;
-      }
-    }
-    if (!keep) {
+    var res = linelogMergeGroup_(gk, g, WAIT, 700);
+    if (!res) {
       console.log('略過（全部都是其他專案建立的任務）：' + gk);
       skipped.push({ key: gk, count: g.length });
       return;
     }
-    var left = 0;
-    g.forEach(function (item) {
-      if (item === keep) return;
-      try {
-        linelogRetry_(function () { Tasks.Tasks.remove('@default', item.t.id); }, WAIT);
-      } catch (err) {
-        if (!linelogIsNoPermission_(err)) throw err;
-        left++;                                          // 刪不掉的留著（內容已併進保留的任務），請手動完成
-      }
-      Utilities.sleep(700);                              // 放慢速度，避免觸發限制
-    });
+    var left = res.left;
     console.log('已合併：' + gk + '（' + g.length + ' → ' + (1 + left) + '）');
     merged.push({ key: gk, count: g.length, left: left });
   });
   return { ok: true, merged: merged, skipped: skipped, more: more };
+}
+
+// 備註行「MM-dd HH:mm …」的排序值（沒有年份：比今天晚的當成去年）
+function linelogStampSortKey_(stamp) {
+  var m = /^(\d\d)-(\d\d) (\d\d):(\d\d)$/.exec(stamp || '');
+  if (!m) return '';
+  var now = new Date();
+  var y = now.getFullYear();
+  var today = Utilities.formatDate(now, Session.getScriptTimeZone(), 'MM-dd HH:mm');
+  if (stamp > today) y--;
+  return y + '-' + stamp;
+}
+
+/**
+ * 把同一個好友／群組的多個未完成任務合併成一個：訊息依時間排序、去重，標題用最新一則訊息的那個任務的標題；
+ * 優先保留最新的任務，改不動（其他專案建立）就往下找。回傳 {keep: 保留的任務, left: 刪不掉的數量}，全部改不動回 null。
+ */
+function linelogMergeGroup_(gk, g, WAIT, pauseMs) {
+  var isGroup = gk.charAt(0) === '[';
+  var chatName = isGroup ? gk.slice(1, -1) : '';
+  var header = null;
+  var entries = [];                                      // {stamp, text}，沒有時間的續行併進上一則
+  var seen = {};
+  var items = g.map(function (item, idx) {
+    var p = linelogParseTask_(item.t, item.key, gk);
+    header = header || p.header;
+    var latest = '';
+    var cur = null;
+    var mine = [];
+    p.lines.forEach(function (l) {
+      var m = /^(\d\d-\d\d \d\d:\d\d) /.exec(l);
+      if (m || !cur) {
+        cur = { stamp: m ? m[1] : '', text: l };
+        mine.push(cur);
+      } else {
+        cur.text += '\n' + l;
+      }
+    });
+    mine.forEach(function (en) {
+      var k = linelogStampSortKey_(en.stamp);
+      if (k > latest) latest = k;
+      en.sortKey = k;
+      if (!seen[en.text]) { seen[en.text] = true; entries.push(en); }
+    });
+    return { item: item, latest: latest, idx: idx };
+  });
+  entries.forEach(function (en, i) { en.i = i; });
+  entries.sort(function (a, b) {
+    if (a.sortKey !== b.sortKey) return a.sortKey < b.sortKey ? -1 : 1;
+    return a.i - b.i;
+  });
+  var lines = entries.map(function (en) { return en.text; });
+  while ((header + '\n' + lines.join('\n')).length > LINELOG_MAX_NOTES && lines.length > 1) lines.shift();
+  var notes = header + '\n' + lines.join('\n');
+
+  // 最新一則訊息所在的任務排前面（同樣新就照原本順序），它的標題就是最新訊息
+  items.sort(function (a, b) {
+    if (a.latest !== b.latest) return a.latest > b.latest ? -1 : 1;
+    return a.idx - b.idx;
+  });
+  var newest = items[0].item;
+  var title = newest.t.title;
+  if (isGroup && newest.key !== gk) {                    // 標題改成新格式「1 [群組]：寄件者：訊息」
+    var rest = title.substring(title.indexOf(LINELOG_SEP) + 1);
+    var kp = newest.key.substring(gk.length).trim();
+    title = LINELOG_PREFIX + gk + LINELOG_SEP + (kp && kp !== chatName ? kp + LINELOG_SEP : '') + rest;
+  }
+  title = title.substring(0, 1000);
+
+  var keep = null;
+  var kept = null;
+  for (var i = 0; i < items.length && !keep; i++) {
+    var cand = items[i].item;
+    try {
+      kept = linelogRetry_(function () {
+        return Tasks.Tasks.patch({ title: title, notes: notes }, '@default', cand.t.id);
+      }, WAIT);
+      keep = cand;
+    } catch (err) {
+      if (!linelogIsNoPermission_(err)) throw err;
+    }
+  }
+  if (!keep) return null;
+  if (kept) kept.__key = linelogKeyOf_(kept.title) || gk;
+  var left = 0;
+  g.forEach(function (item) {
+    if (item === keep) return;
+    try {
+      linelogRetry_(function () { Tasks.Tasks.remove('@default', item.t.id); }, WAIT);
+    } catch (err) {
+      if (!linelogIsNoPermission_(err)) throw err;
+      left++;                                            // 刪不掉的留著（內容已併進保留的任務），請手動完成
+    }
+    if (pauseMs) Utilities.sleep(pauseMs);               // 放慢速度，避免觸發限制
+  });
+  return { keep: kept, left: left };
 }
 
 // all.html 按鈕（doGet action mergeLinelogTasks）：跟 doPost 共用鎖，避免合併時剛好有新訊息進來改同一批任務
