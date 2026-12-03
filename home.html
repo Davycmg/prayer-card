@@ -238,6 +238,16 @@
   .hl-grid.hl-candidates input[type="text"] {
     border-style: dashed;
   }
+  .hl-input-row input.hl-just-moved {
+    background: #fff3c4;
+    transition: background 0.3s;
+  }
+  .hl-move-status {
+    font-size: 13px;
+    color: var(--text-sub);
+    min-height: 18px;
+    margin: -4px 0 6px;
+  }
   .hl-minutes {
     display: block;
     margin: 12px 0 4px;
@@ -382,8 +392,9 @@
   <h3>⚙️ 今天的 Highlight 設定</h3>
   <div class="hl-group-title">⭐ Highlight（參加抽籤）</div>
   <div id="highlightInputs" class="hl-grid"></div>
-  <div class="hl-group-title">📝 候選區（不抽籤，先記著）</div>
+  <div class="hl-group-title">📝 候選區（不抽籤，先記著；點兩下移到上面參加抽籤）</div>
   <div id="highlightCandidateInputs" class="hl-grid hl-candidates"></div>
+  <div id="highlightMoveStatus" class="hl-move-status"></div>
   <label class="hl-minutes">每次計時
     <input type="number" id="highlightMinutes" min="1" max="240" inputmode="numeric"> 分鐘
   </label>
@@ -802,12 +813,66 @@ function openHighlightSettings() {
     input.className = 'hl-candidate-input';
     input.placeholder = `候選 ${i + 1}`;
     input.value = settings.candidates[i] || '';
+    attachDoubleTap(input, () => moveCandidateToHighlight(input));
     row.appendChild(input);
     candBox.appendChild(row);
   }
+  document.getElementById('highlightMoveStatus').textContent = '';
   document.getElementById('highlightMinutes').value = settings.minutes;
   document.getElementById('highlightSettings').style.display = 'block';
   document.getElementById('highlightSettings').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// 候選區點兩下 → 移到 Highlight（參加抽籤）（2026-12-03）。
+// 手機上 dblclick 不可靠，所以自己用兩次 click 的間隔判斷（400ms 內算兩下）。
+function attachDoubleTap(input, handler) {
+  let lastTap = 0;
+  input.addEventListener('click', function () {
+    const now = Date.now();
+    if (now - lastTap < 400) {
+      lastTap = 0;
+      handler();
+    } else {
+      lastTap = now;
+    }
+  });
+}
+
+function collectHighlightForm() {
+  return {
+    googleTask: document.getElementById('highlightGoogleTaskCheck').checked,
+    items: Array.from(document.querySelectorAll('.hl-item-input')).map(el => el.value.trim()),
+    candidates: Array.from(document.querySelectorAll('.hl-candidate-input')).map(el => el.value.trim()),
+    minutes: Math.min(240, Math.max(1, parseInt(document.getElementById('highlightMinutes').value, 10) || 25))
+  };
+}
+
+// 放進 Highlight 第一個空格、從候選區拿掉，接著直接存（不用再按「儲存」，面板保持開著）
+function moveCandidateToHighlight(candInput) {
+  const status = document.getElementById('highlightMoveStatus');
+  const text = candInput.value.trim();
+  if (!text) return;
+  candInput.blur();
+  const itemInputs = Array.from(document.querySelectorAll('.hl-item-input'));
+  if (itemInputs.some(el => el.value.trim() === text)) {
+    candInput.value = '';
+    status.textContent = `「${text}」已經在 Highlight 裡，已從候選區拿掉`;
+  } else {
+    const slot = itemInputs.find(el => !el.value.trim());
+    if (!slot) {
+      status.textContent = 'Highlight 已經滿了（7 格），請先清掉一格再移過去';
+      return;
+    }
+    slot.value = text;
+    candInput.value = '';
+    slot.classList.add('hl-just-moved');
+    setTimeout(() => slot.classList.remove('hl-just-moved'), 1500);
+    status.textContent = `已把「${text}」移到 Highlight，儲存中...`;
+  }
+  saveHighlightSettings(collectHighlightForm())
+    .then(() => { status.textContent = status.textContent.replace('儲存中...', '已儲存'); })
+    .catch(err => { status.textContent = '同步到其他裝置失敗（這台裝置已先存好）：' + err.message; })
+    .finally(renderHighlightSummary);
 }
 
 document.getElementById('highlightSettingsBtn').addEventListener('click', function (e) {

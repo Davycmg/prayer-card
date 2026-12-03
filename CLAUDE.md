@@ -94,6 +94,8 @@ Google Sheets + Apps Script 禱告卡片工具。`.clasp.json`、`.github/workfl
 
 候選區 30 格（2026-12-03，`HIGHLIGHT_CANDIDATE_MAX`／`HIGHLIGHT_MAX_CANDIDATES`，每格最多 80 字）。all.html 每種來源的卡片都有「⭐ 進入 Highlight 候選區」按鈕：打禱告卡 action `addHighlightCandidate`（`text`＝卡片文字）放進第一個空格，已在候選區不重複加、30 格滿了回錯誤（ScriptLock）。不提供復原，到首頁設定刪掉即可。首頁要重新整理才會看到新加的候選。
 
+候選區的格子點兩下（2026-12-03，手機用兩次 click 間隔 400ms 判斷，`attachDoubleTap`）＝移到 Highlight 第一個空格參加抽籤、從候選區拿掉，並立即存檔（`moveCandidateToHighlight`，面板不關）；Highlight 已有同樣文字就只從候選區拿掉；7 格滿了就提示先清一格。純前端，merge 進 main 就生效。
+
 ## 日曆記錄的長度上限（隨機抽待辦任務／Highlight）
 
 「隨機抽待辦任務」是用下一次點擊的時間回填上一筆的結束時間，所以隔夜才再抽會產生跨夜的行程。`DRAW_TASK_MAX_DURATION_MINUTES`（`禱告卡部署.gs`，預設 60 分鐘）限制一筆最長只記到「開始 + 60 分鐘」；Highlight 則最多記到「預計結束 + 60 分鐘」。
