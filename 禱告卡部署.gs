@@ -1159,6 +1159,9 @@ function doGet(e) {
       case 'saveHighlightSettings':
         result = saveHighlightSettings(e.parameter.settings);
         break;
+      case 'addHighlightCandidate':
+        result = addHighlightCandidate(e.parameter.text);
+        break;
       case 'mergeLinelogTasks':
         result = mergeLinelogTasks();
         break;
@@ -1886,7 +1889,8 @@ function startHighlightSession(text, startMs, minutes) {
 // 「今天的 Highlight」設定（Highlight 清單、是否含 Google Task、計時分鐘數），存在 PropertiesService 讓各裝置同步
 const HIGHLIGHT_SETTINGS_PROP_KEY = 'highlightSettings';
 const HIGHLIGHT_MAX_ITEMS = 6; // 另外第 1 個固定是 Google Task，合計最多 7 個
-const HIGHLIGHT_MAX_CANDIDATES = 7; // 候選區（不參加抽籤）
+const HIGHLIGHT_MAX_CANDIDATES = 30; // 候選區（不參加抽籤，2026-12-03 從 7 改 30）
+const HIGHLIGHT_CANDIDATE_MAX_CHARS = 80; // 每個候選最多字數（PropertiesService 單一值上限約 9KB）
 
 /** 回傳已存的 Highlight 設定；還沒存過時 settings 是 null（前端會改用自己的預設值）。 */
 function getHighlightSettings() {
@@ -1907,12 +1911,43 @@ function saveHighlightSettings(json) {
       return String(t || '').trim();
     }),
     candidates: (Array.isArray(input.candidates) ? input.candidates : []).slice(0, HIGHLIGHT_MAX_CANDIDATES).map(function (t) {
-      return String(t || '').trim();
+      return String(t || '').trim().slice(0, HIGHLIGHT_CANDIDATE_MAX_CHARS);
     }),
     minutes: Math.min(240, Math.max(1, parseInt(input.minutes, 10) || 25))
   };
   PropertiesService.getDocumentProperties().setProperty(HIGHLIGHT_SETTINGS_PROP_KEY, JSON.stringify(settings));
   return { success: true, settings: settings };
+}
+
+/**
+ * all.html「⭐ 進入 Highlight 候選區」（2026-12-03）：把一段文字放進 Highlight 候選區第一個空格。
+ * 已經在候選區就不重複加；30 格都滿了丟錯。用 ScriptLock 避免跟 saveHighlightSettings 同時寫互相蓋掉。
+ */
+function addHighlightCandidate(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, HIGHLIGHT_CANDIDATE_MAX_CHARS);
+  if (!t) throw new Error('缺少內容');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const props = PropertiesService.getDocumentProperties();
+    const raw = props.getProperty(HIGHLIGHT_SETTINGS_PROP_KEY);
+    const settings = raw ? JSON.parse(raw) : { googleTask: true, items: [], candidates: [], minutes: 25 };
+    const cands = (Array.isArray(settings.candidates) ? settings.candidates : []).slice(0, HIGHLIGHT_MAX_CANDIDATES)
+      .map(function (c) { return String(c || '').trim(); });
+    const existing = cands.indexOf(t);
+    if (existing !== -1) return { success: true, status: 'existing', index: existing + 1, text: t };
+    let idx = cands.indexOf('');
+    if (idx === -1) {
+      if (cands.length >= HIGHLIGHT_MAX_CANDIDATES) throw new Error('Highlight 候選區 ' + HIGHLIGHT_MAX_CANDIDATES + ' 格都滿了，請先到首頁設定清掉一些');
+      idx = cands.length;
+    }
+    cands[idx] = t;
+    settings.candidates = cands;
+    props.setProperty(HIGHLIGHT_SETTINGS_PROP_KEY, JSON.stringify(settings));
+    return { success: true, status: 'added', index: idx + 1, text: t };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
