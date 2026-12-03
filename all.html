@@ -387,6 +387,10 @@
   <button class="quad-btn" id="setWeekendBtn">📅 週末禱告</button>
 </div>
 
+<div class="quad-actions" id="highlightCandRow" style="display:none;">
+  <button class="quad-btn" id="toHighlightCandBtn">⭐ 進入 Highlight 候選區</button>
+</div>
+
 <div class="controls">
   <button class="btn random" id="randomBtn">🎲 隨機一項</button>
   <button class="btn speak" id="speakBtn">🔊 開始朗讀</button>
@@ -727,6 +731,8 @@ const el = {
   addTagBtn: document.getElementById('addTagBtn'),
   quadActionsRow: document.getElementById('quadActionsRow'),
   addToNetworkBtn: document.getElementById('addToNetworkBtn'),
+  highlightCandRow: document.getElementById('highlightCandRow'),
+  toHighlightCandBtn: document.getElementById('toHighlightCandBtn'),
   copyToTasksBtn: document.getElementById('copyToTasksBtn'),
   addToCalendarBtn: document.getElementById('addToCalendarBtn'),
   workdayBtn: document.getElementById('workdayBtn'),
@@ -865,7 +871,7 @@ const OPLOG_ACTION_LABELS = {
   setDateToNearestWeekday: '改到平日', setDateToNearestWeekend: '改到週末',
   exportCalendarEventToPrayerSheet: '匯出到表單回覆1', addItem: '新增到表單回覆1',
   undoCompleteByRow: '復原完成', undoDeleteByRow: '復原刪除', uncompleteTaskItem: '復原完成', restoreRow: '復原刪除',
-  addNetworkItem: '加入禱告網絡'
+  addNetworkItem: '加入禱告網絡', addHighlightCandidate: '進入 Highlight 候選區'
 };
 
 // 伺服器回傳裡「復原」需要的資料：完成前的日期、垃圾桶列號、改之前的值、任務所在清單
@@ -1629,6 +1635,9 @@ function renderFromView(pos) {
   // 網絡禱告：輸出到 Tasks（姓名加前綴 1、備註一起帶）＋「抉擇」50-50 抽籤。換項目時清掉上一次抽籤結果
   el.networkTasksRow.style.display = item.source === 'network' ? 'flex' : 'none';
   el.networkDecideResult.style.display = 'none';
+
+  // 「⭐ 進入 Highlight 候選區」：所有來源都有（2026-12-03）
+  el.highlightCandRow.style.display = 'flex';
 }
 
 // 「習慣」項目標示：重複行程／過去／今天／未來（2026-11-11）。
@@ -1688,6 +1697,7 @@ function renderEmptyState() {
   el.prayMoreLessRow.style.display = 'none';
   el.exportToFormBtn.style.display = 'none';
   el.networkTasksRow.style.display = 'none';
+  el.highlightCandRow.style.display = 'none';
   el.networkDecideResult.style.display = 'none';
 }
 
@@ -2359,6 +2369,25 @@ el.addToNetworkBtn.addEventListener('click', () => {
         : `已加入禱告網絡：${name}（${data.cycle}）`);
     })
     .catch(err => showStatus('加入禱告網絡失敗：' + err.message, true));
+});
+
+// 「⭐ 進入 Highlight 候選區」（2026-12-03，所有來源）：把卡片文字放進首頁「今天的 Highlight」候選區（30 格）第一個空格。
+// 後端 addHighlightCandidate：已經在候選區就不重複加、滿了回錯誤。卡片本身不動，不提供復原（到首頁設定刪掉即可）。
+el.toHighlightCandBtn.addEventListener('click', () => {
+  const item = currentItem();
+  if (!item) return;
+  flushPendingSaveIfAny();
+  const text = String(el.itemText.value || item.text || '').trim();
+  if (!text) { showStatus('這一項沒有文字', true); return; }
+  showStatus('加入 Highlight 候選區中...');
+  apiCallWithRetry(MULTI_API_URL, { action: 'addHighlightCandidate', text: text })
+    .then(data => {
+      if (!data || !data.success) { showStatus('加入候選區失敗：' + ((data && data.error) || '請稍後再試'), true); return; }
+      showStatus(data.status === 'existing'
+        ? `已經在 Highlight 候選區（第 ${data.index} 格）：${data.text}`
+        : `已加入 Highlight 候選區第 ${data.index} 格：${data.text}`);
+    })
+    .catch(err => showStatus('加入候選區失敗：' + err.message, true));
 });
 
 // 「抉擇」：要不要輸出到 Tasks，50-50 抽籤，只顯示結果
