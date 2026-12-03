@@ -1466,6 +1466,9 @@ function applyFilter() {
   } else {
     sortItemsByCycleDesc(viewItems);
   }
+  // 「習慣」裡過去的不重複行程一律排最前面，不管有沒有隨機排序（2026-12-03）；彼此之間維持上面排好的順序
+  const pastHabits = viewItems.filter(isPastOneOffHabit);
+  if (pastHabits.length) viewItems = pastHabits.concat(viewItems.filter(it => !isPastOneOffHabit(it)));
 
   cachePos = 0;
   renderFromView(0);
@@ -1645,6 +1648,10 @@ function habitWhenOf(item) {
   }
   if (key > todayKey) return { cls: 'future', label: `⏩ 未來（${dateText}）` };
   return { cls: 'today', label: '📍 今天' };
+}
+
+function isPastOneOffHabit(item) {
+  return item.source === 'habit' && habitWhenOf(item).cls === 'past';
 }
 
 function renderHabitWhen(item) {
