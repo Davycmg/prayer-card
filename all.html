@@ -317,6 +317,7 @@
   <span class="dup-warning" id="dupWarning" style="display:none;"></span>
   <textarea class="prayer-text" id="itemText" placeholder="今天沒有待代禱的項目"></textarea>
   <div class="ai-row" id="aiRow" style="display:none;">
+    <button type="button" id="copyTextBtn" title="複製卡片主條目文字">📋 複製</button>
     <button type="button" id="aiCreditBtn" title="檢查 Claude API key 與儲值">💳 查儲值</button>
     <button type="button" id="splitBtn" style="display:none;">✂️ 分割</button>
     <button type="button" id="aiTidyBtn">✨ AI整理</button>
@@ -1576,7 +1577,11 @@ function renderFromView(pos) {
   el.itemText.value = item.text || '';
   el.itemText.readOnly = !config.text.editable;
   el.readonlyHint.style.display = config.text.editable ? 'none' : 'block';
-  document.getElementById('aiRow').style.display = config.text.editable && !config.text.noAi ? 'flex' : 'none';
+  // 「📋 複製」每個來源都有，所以這一排一律顯示；AI 相關按鈕只在文字可編輯的來源顯示
+  const showAi = config.text.editable && !config.text.noAi;
+  document.getElementById('aiRow').style.display = 'flex';
+  document.getElementById('aiCreditBtn').style.display = showAi ? '' : 'none';
+  document.getElementById('aiTidyBtn').style.display = showAi ? '' : 'none';
   document.getElementById('splitBtn').style.display = item.source === 'multi' ? '' : 'none';
 
   // 只有網絡禱告的備註可以編輯、內容通常也比較長，才需要一大格；其他來源備註大多是空的，
@@ -1793,6 +1798,31 @@ el.noteText.addEventListener('input', () => {
   const value = el.noteText.value;
   clearTimeout(noteSaveTimer);
   noteSaveTimer = setTimeout(() => flushSave(item, config, 'note', value), 1000);
+});
+
+// 「📋 複製」（2026-12-03）：把卡片主條目（大字）複製到剪貼簿，所有來源都可用
+document.getElementById('copyTextBtn').addEventListener('click', async () => {
+  const text = el.itemText.value.trim();
+  if (!text) { showStatus('沒有文字可以複製', true); return; }
+  let ok = false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch (e) { /* 改用下面的舊方法 */ }
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+  }
+  showStatus(ok ? '已複製主條目' : '複製失敗，請長按文字自行複製', !ok);
 });
 
 // 「✨ AI整理」：後端 aiTidyText 用 Claude API 整理文字，確認後才套用（套用＝一般的改文字，可在操作歷程復原）
