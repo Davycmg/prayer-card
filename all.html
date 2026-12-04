@@ -672,43 +672,88 @@ const SOURCE_CONFIG = {
   }
 };
 
-// ===== 📖 經文：今天的讀經進度（2026-12-04）=====
-const BIBLE_DONE_KEY = 'allHtml_bibleDone';
-function bibleTodayKey() {
-  const d = new Date();
-  return String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+// ===== 📖 經文：讀經進度（2026-12-04）=====
+// 沒讀完的留到隔天（2026-12-04）：進度存在 localStorage allHtml_bibleProgress
+//   { start: 'yyyy-MM-dd'（最早還沒讀完的一天）, done: { 'yyyy-MM-dd': [已讀的 ref] }, finished: ['yyyy-MM-dd'…] }
+// 載入時從 start 到今天，每天抓 bible/days/MM-dd.json、扣掉已讀的；某一天全部讀完就記進 finished，
+// start 往後推到下一個還沒讀完的日子。最多往回 BIBLE_MAX_BACKLOG_DAYS 天。
+const BIBLE_PROGRESS_KEY = 'allHtml_bibleProgress';
+const BIBLE_MAX_BACKLOG_DAYS = 60;
+function bibleDateStr(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
-function loadBibleDone() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(BIBLE_DONE_KEY) || 'null');
-    if (saved && saved.date === bibleTodayKey() && Array.isArray(saved.refs)) return saved;
-  } catch (e) {}
-  return { date: bibleTodayKey(), refs: [] };
+function bibleTodayKey() { return bibleDateStr(new Date()); }
+function loadBibleProgress() {
+  let pr = null;
+  try { pr = JSON.parse(localStorage.getItem(BIBLE_PROGRESS_KEY) || 'null'); } catch (e) {}
+  if (!pr || typeof pr.start !== 'string') {
+    pr = { start: bibleTodayKey(), done: {}, finished: [] };
+    // 上一版（只記今天）存的 allHtml_bibleDone：{ date: 'MM-dd', refs }
+    try {
+      const old = JSON.parse(localStorage.getItem('allHtml_bibleDone') || 'null');
+      if (old && Array.isArray(old.refs) && bibleTodayKey().endsWith(old.date)) pr.done[bibleTodayKey()] = old.refs;
+    } catch (e) {}
+  }
+  pr.done = pr.done || {};
+  pr.finished = pr.finished || [];
+  return pr;
+}
+function saveBibleProgress(pr) {
+  // start 往後推過已讀完的日子，比 start 早的紀錄都不用留了
+  const today = bibleTodayKey();
+  const d = new Date(pr.start + 'T00:00:00');
+  while (bibleDateStr(d) < today && pr.finished.includes(bibleDateStr(d))) d.setDate(d.getDate() + 1);
+  pr.start = bibleDateStr(d);
+  pr.finished = pr.finished.filter(x => x >= pr.start);
+  Object.keys(pr.done).forEach(k => { if (k < pr.start || pr.finished.includes(k)) delete pr.done[k]; });
+  try { localStorage.setItem(BIBLE_PROGRESS_KEY, JSON.stringify(pr)); } catch (e) {}
 }
 function markBibleDone(item) {
-  const done = loadBibleDone();
-  if (done.date !== item.planDate) return; // 跨過午夜，舊的進度不用記了
-  if (!done.refs.includes(item.id)) done.refs.push(item.id);
-  try { localStorage.setItem(BIBLE_DONE_KEY, JSON.stringify(done)); } catch (e) {}
+  const pr = loadBibleProgress();
+  const list = pr.done[item.planDate] || (pr.done[item.planDate] = []);
+  if (!list.includes(item.ref)) list.push(item.ref);
+  if (list.length >= item.dayTotal && !pr.finished.includes(item.planDate)) pr.finished.push(item.planDate);
+  saveBibleProgress(pr);
 }
 let bibleTodayLabel = '';
-function loadBibleToday() {
-  const date = bibleTodayKey();
-  return fetch('bible/days/' + date + '.json', { cache: 'no-cache' })
+function fetchBibleDay(dateStr) {
+  return fetch('bible/days/' + dateStr.slice(5) + '.json', { cache: 'no-cache' })
     .then(res => {
       if (res.status === 404) return { label: '', items: [] }; // 進度表沒有這一天（例如 2/29）
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
-    })
-    .then(data => {
-      bibleTodayLabel = data.label || '';
-      const done = new Set(loadBibleDone().refs);
-      return {
-        items: (data.items || [])
-          .map((v, i) => ({ id: v.ref, idx: i, planDate: date, text: v.text, book: v.book, ch: v.ch, v: v.v }))
-          .filter(v => !done.has(v.id))
-      };
     });
+}
+function loadBibleToday() {
+  const pr = loadBibleProgress();
+  const today = bibleTodayKey();
+  const earliest = new Date(); earliest.setDate(earliest.getDate() - (BIBLE_MAX_BACKLOG_DAYS - 1));
+  if (pr.start < bibleDateStr(earliest)) pr.start = bibleDateStr(earliest);
+  if (pr.start > today) pr.start = today;
+  const dates = [];
+  for (const d = new Date(pr.start + 'T00:00:00'); bibleDateStr(d) <= today; d.setDate(d.getDate() + 1)) {
+    if (!pr.finished.includes(bibleDateStr(d))) dates.push(bibleDateStr(d));
+  }
+  return Promise.all(dates.map(fetchBibleDay)).then(days => {
+    const items = [];
+    days.forEach((data, k) => {
+      const date = dates[k];
+      if (date === today) bibleTodayLabel = data.label || '';
+      const all = data.items || [];
+      const done = new Set(pr.done[date] || []);
+      if (all.length === 0 || all.every(v => done.has(v.ref))) {
+        if (!pr.finished.includes(date)) pr.finished.push(date);
+        return;
+      }
+      all.forEach(v => {
+        if (done.has(v.ref)) return;
+        items.push({ id: date + '|' + v.ref, ref: v.ref, idx: items.length, planDate: date, dayTotal: all.length,
+          dayLabel: data.label || '', text: v.text, book: v.book, ch: v.ch, v: v.v, vl: v.vl || String(v.v) });
+      });
+    });
+    saveBibleProgress(pr);
+    return { items };
+  });
 }
 // 朗讀：每章第 1 節前面先唸書卷和章（「哈該書第1章。」），其他節只唸經文
 function bibleSpeakText(item) {
@@ -749,6 +794,12 @@ function saveActiveSources() {
   try { localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify([...activeSources])); } catch (e) {}
 }
 let activeSources = loadActiveSources();
+// 2026-12-04：上一版只有存「全部」的才自動選經文，其他篩選組合的經文鈕是關的，朗讀就不會唸經文。一次性幫大家打開。
+if (!localStorage.getItem('allHtml_bibleFilterOn')) {
+  activeSources.add('bible');
+  saveActiveSources();
+  try { localStorage.setItem('allHtml_bibleFilterOn', '1'); } catch (e) {}
+}
 let customTagsCache = [];
 let saveTimer = null;
 
@@ -1756,8 +1807,10 @@ function isPastOneOffHabit(item) {
 function renderHabitWhen(item) {
   if (item && item.source === 'bible') {
     el.habitWhen.className = 'habit-when bible';
-    el.habitWhen.textContent = item.book + ' ' + item.ch + ':' + item.v;
-    el.habitWhen.title = '今天的進度：' + bibleTodayLabel;
+    const late = item.planDate !== bibleTodayKey();
+    el.habitWhen.textContent = item.book + ' ' + item.ch + ':' + item.vl
+      + (late ? '（' + Number(item.planDate.slice(5, 7)) + '/' + Number(item.planDate.slice(8)) + ' 進度）' : '');
+    el.habitWhen.title = (late ? item.planDate + ' 的進度：' + item.dayLabel + '｜' : '') + '今天的進度：' + bibleTodayLabel;
     el.habitWhen.style.display = 'inline-block';
     return;
   }
@@ -3194,6 +3247,9 @@ el.speakBtn.addEventListener('click', () => {
     return;
   }
   if (viewItems.length === 0) { showStatus('目前沒有待代禱的項目'); return; }
+  if (!activeSources.has('bible') && allItems.some(it => it.source === 'bible')) {
+    showStatus('「📖 經文」沒有選，這次朗讀不會唸經文（點上方「📖 經文」加進來）');
+  }
   autoPlayActive = true;
   autoPlayInterrupted = false;
   unlockZephyrAudio();

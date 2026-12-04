@@ -291,7 +291,9 @@ all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片�
 
 篩選列在「💬 LINE」右邊多一顆「📖 經文」：今天的讀經進度（`bible/plan-2026.txt`，照台北真理堂 2026 讀經進度表圖片轉錄，含詩篇／箴言）一節一個項目。經文是 eBible.org 的「新標點和合本」上帝版（`cmn-cu89t`，public domain，原檔 `bible/cmn-cu89t_vpl.txt`；`[ ]` 補充字的括號、詩體空白已拿掉）。`python3 bible/build_days.py bible/cmn-cu89t_vpl.txt` 產生 `bible/days/MM-DD.json`（365 天，只看月日，明年沿用；2/29 沒有），同時檢查詩篇／箴言以外每一章剛好讀一次。純靜態檔，GitHub Pages 提供，不打 Apps Script（`bible/**` 已加進 `.claspignore`）。
 
-- 「完成」只記在這台裝置 localStorage `allHtml_bibleDone`（只留今天，隔天換新進度；前一天沒讀完的不會留著），不經過防誤觸，不進操作歷程、沒有復原。
+- 「完成」只記在這台裝置 localStorage `allHtml_bibleProgress`（`start`＝最早還沒讀完的一天、`done`＝各天已讀的節、`finished`＝已讀完的天），不經過防誤觸，不進操作歷程、沒有復原。**沒讀完的留到隔天**（同日改）：載入時從 `start` 到今天每天的檔案都抓、扣掉已讀的，舊的排前面，卡片右上標「（12/2 進度）」；一天讀完 `start` 就往後推。最多往回 60 天（`BIBLE_MAX_BACKLOG_DAYS`）。上一版的 `allHtml_bibleDone` 會自動轉過來。
+- 合併節：和合本有 70 處兩節印成一節（例如詩135:1-2），`bible/verse-bridges.txt`（從 eBible USFM 抽出）讓 build 把 ref 標成 `1-2`（JSON 的 `vl`）。徒8:37 等和合本正文本來就沒有的節不會出現。
+- 篩選鈕「📖 經文」沒選時朗讀不會唸經文（開始朗讀時會提示）；上一版只有「全部」才自動選經文，所以 2026-12-04 一次性幫所有篩選加上經文（`allHtml_bibleFilterOn` 記已做過）。
 - 卡片右上顯示「書卷 章:節」；朗讀時每章第 1 節前先唸「哈該書第1章。」。
 - 經文朗讀次數另外設定（「📖 經文朗讀次數」，localStorage `allHtml_bibleRepeatCount`，預設 1 次；1 次時不唸遍數）。
 - `applyFilter()` 把經文（照章節順序，不隨機）跟其他所選來源一項一項交錯：經文、其他、經文、其他…，所以朗讀＝一次經文、一次經文以外所選的標籤；某一邊用完剩下的接在後面。只選經文就照順序唸。
