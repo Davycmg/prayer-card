@@ -1685,6 +1685,13 @@ function populateTagSelect(currentTag) {
   el.tagSelect.value = WEEKDAY_MAP[currentTag] ? '' : (currentTag || '');
 }
 
+// 2026-12-04 手機點文字框小鍵盤沒出來：文字框還是唯讀時（載入中的空白卡片、經文卡片）被點到，會有游標但不叫鍵盤；
+// 之後換成可編輯的項目時焦點還留著，再點一下 Android 也不會叫出鍵盤。唯讀→可編輯時如果正在焦點上就先放掉，下一次點才會正常叫出鍵盤。
+function setTextareaEditable(ta, editable) {
+  if (ta.readOnly && editable && document.activeElement === ta) ta.blur();
+  ta.readOnly = !editable;
+}
+
 function renderFromView(pos) {
   if (viewItems.length === 0) {
     renderEmptyState();
@@ -1711,7 +1718,7 @@ function renderFromView(pos) {
   }
 
   el.itemText.value = item.text || '';
-  el.itemText.readOnly = !config.text.editable;
+  setTextareaEditable(el.itemText, config.text.editable);
   el.readonlyHint.style.display = config.text.editable ? 'none' : 'block';
   // 「📋 複製」每個來源都有，所以這一排一律顯示；AI 相關按鈕只在文字可編輯的來源顯示
   const showAi = config.text.editable && !config.text.noAi;
@@ -1725,7 +1732,7 @@ function renderFromView(pos) {
   if (config.note.editable) {
     el.noteText.style.display = 'block';
     el.noteText.value = item.note || '';
-    el.noteText.readOnly = false;
+    setTextareaEditable(el.noteText, true);
     el.noteText.rows = 10;
     el.noteText.placeholder = '備註（可直接編輯）';
   } else if (item.note) {
