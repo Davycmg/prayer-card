@@ -305,3 +305,7 @@ all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片�
 使用者回報多方禱告卡片點文字框有游標但沒有小鍵盤。推測：載入中（空白卡片）或經文卡片時文字框是唯讀，被點到會拿到焦點但不叫鍵盤；資料載入後換成可編輯的項目，焦點還留著，Android 再點也不叫鍵盤。`setTextareaEditable()`：唯讀→可編輯時如果正在焦點上就先 `blur()`（卡片文字與網絡備註都套用），已經可編輯的不動（打字中不會被收起鍵盤）。純前端，merge 進 main 就生效。
 
 上面那招沒解決（使用者：還是沒有小鍵盤，經文整合後才發生；但 Playwright 模擬 Pixel 7 點下去焦點、可編輯都正常，比對 #291～#296 的 all.html 也沒有碰焦點／觸控的程式）。同日再加 `setupManualKeyboard()`：支援 VirtualKeyboard API（Android Chrome）時，卡片文字框／備註框設 `virtualKeyboardPolicy = 'manual'`，點一下（可編輯時）自己呼叫 `navigator.virtualKeyboard.show()`，離開時 `hide()`；不支援的瀏覽器不動。如果之後鍵盤反而在別的情況叫不出來，先拿掉這段。
+
+## all.html 刪除鈕：放大、點兩下就刪（2026-12-04）
+
+「🗑 刪除此項」改成整排寬的大按鈕，不再跳 `confirm` 視窗：點第一下變紅「再按一次刪除」，2.5 秒內（`DELETE_ARM_MS`）再點一下才刪；逾時或換項目就取消。所有來源一樣（原本 `confirmBeforeDelete` 設定不再使用）。刪錯可在操作歷程復原。純前端，merge 進 main 就生效。
