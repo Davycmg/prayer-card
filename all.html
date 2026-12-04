@@ -1692,6 +1692,23 @@ function setTextareaEditable(ta, editable) {
   ta.readOnly = !editable;
 }
 
+// 2026-12-04 上面那招沒解決（使用者回報還是沒有小鍵盤）。Android Chrome 有 VirtualKeyboard API：
+// 把卡片文字框／備註框設成 virtualkeyboardpolicy="manual"，點一下（使用者手勢）時自己呼叫 navigator.virtualKeyboard.show()，
+// 不靠瀏覽器自己判斷要不要叫鍵盤；離開文字框時 hide()。不支援這個 API 的瀏覽器（iOS 等）完全不動。
+(function setupManualKeyboard() {
+  const vk = navigator.virtualKeyboard;
+  if (!vk || typeof vk.show !== 'function') return;
+  [el.itemText, el.noteText].forEach(ta => {
+    ta.virtualKeyboardPolicy = 'manual';
+    ta.addEventListener('click', () => {
+      if (ta.readOnly) return;
+      if (document.activeElement !== ta) ta.focus();
+      try { vk.show(); } catch (e) {}
+    });
+    ta.addEventListener('blur', () => { try { vk.hide(); } catch (e) {} });
+  });
+})();
+
 function renderFromView(pos) {
   if (viewItems.length === 0) {
     renderEmptyState();
