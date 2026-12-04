@@ -107,6 +107,7 @@
   .prayer-text:focus { background: var(--main-primary-light); border-radius: 8px; }
   .prayer-text[readonly] { color: var(--text-sub); }
   .readonly-hint { font-size: 11px; color: var(--text-sub); margin-top: -6px; }
+  .bible-stats { font-size: 13px; color: #7a6a3a; margin-top: 4px; line-height: 1.6; }
   .meta-row { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
   .meta-field { flex: 1; min-width: 130px; }
   .meta-field label { display: block; font-size: 12px; color: var(--text-sub); margin-bottom: 4px; }
@@ -326,6 +327,7 @@
     <button type="button" id="aiTidyBtn">✨ AI整理</button>
   </div>
   <div class="readonly-hint" id="readonlyHint" style="display:none;">這個來源的文字唯讀</div>
+  <div class="bible-stats" id="bibleStats" style="display:none;"></div>
 
   <div class="meta-row" id="cycleRow" style="display:none;">
     <div class="meta-field cycle">
@@ -716,6 +718,7 @@ function markBibleDone(item) {
   saveBibleProgress(pr);
 }
 let bibleTodayLabel = '';
+let bibleTodayTotal = 0;
 function fetchBibleDay(dateStr) {
   return fetch('bible/days/' + dateStr.slice(5) + '.json', { cache: 'no-cache' })
     .then(res => {
@@ -734,14 +737,15 @@ function loadBibleToday() {
   for (const d = new Date(pr.start + 'T00:00:00'); bibleDateStr(d) <= today; d.setDate(d.getDate() + 1)) {
     if (!pr.finished.includes(bibleDateStr(d))) dates.push(bibleDateStr(d));
   }
+  if (!dates.includes(today)) dates.push(today); // 今天已讀完也要抓，統計才有今天的總節數
   return Promise.all(dates.map(fetchBibleDay)).then(days => {
     const items = [];
     days.forEach((data, k) => {
       const date = dates[k];
-      if (date === today) bibleTodayLabel = data.label || '';
       const all = data.items || [];
+      if (date === today) { bibleTodayLabel = data.label || ''; bibleTodayTotal = all.length; }
       const done = new Set(pr.done[date] || []);
-      if (all.length === 0 || all.every(v => done.has(v.ref))) {
+      if (pr.finished.includes(date) || all.length === 0 || all.every(v => done.has(v.ref))) {
         if (!pr.finished.includes(date)) pr.finished.push(date);
         return;
       }
@@ -754,6 +758,20 @@ function loadBibleToday() {
     saveBibleProgress(pr);
     return { items };
   });
+}
+// 經文卡片下方的統計（2026-12-04）：今天已讀幾節／共幾節、前幾天還沒讀的節數
+function renderBibleStats(item) {
+  const box = document.getElementById('bibleStats');
+  if (!item || item.source !== 'bible') { box.style.display = 'none'; return; }
+  const today = bibleTodayKey();
+  const left = allItems.filter(it => it.source === 'bible');
+  const todayLeft = left.filter(it => it.planDate === today).length;
+  const backlog = left.length - todayLeft;
+  const read = Math.max(0, bibleTodayTotal - todayLeft);
+  const pct = bibleTodayTotal ? Math.round(read / bibleTodayTotal * 100) : 0;
+  box.textContent = '📊 今天（' + bibleTodayLabel + '）已讀 ' + read + '／' + bibleTodayTotal + ' 節（' + pct + '%），剩 ' + todayLeft + ' 節'
+    + (backlog ? '；前幾天還有 ' + backlog + ' 節沒讀' : '');
+  box.style.display = 'block';
 }
 // 朗讀：每章第 1 節前面先唸書卷和章（「哈該書第1章。」），其他節只唸經文
 function bibleSpeakText(item) {
@@ -1736,7 +1754,8 @@ function renderFromView(pos) {
 
   el.itemText.value = item.text || '';
   setTextareaEditable(el.itemText, config.text.editable);
-  el.readonlyHint.style.display = config.text.editable ? 'none' : 'block';
+  el.readonlyHint.style.display = config.text.editable || item.source === 'bible' ? 'none' : 'block';
+  renderBibleStats(item);
   // 「📋 複製」每個來源都有，所以這一排一律顯示；AI 相關按鈕只在文字可編輯的來源顯示
   const showAi = config.text.editable && !config.text.noAi;
   document.getElementById('aiRow').style.display = 'flex';
@@ -1859,6 +1878,7 @@ function renderEmptyState() {
   el.itemText.readOnly = true;
   document.getElementById('aiRow').style.display = 'none';
   el.readonlyHint.style.display = 'none';
+  renderBibleStats(null);
   el.noteText.value = '';
   el.noteText.readOnly = true;
   el.noteText.style.display = 'none';
