@@ -57,6 +57,7 @@
   .habit-when.past { background: #b0603f; }
   .habit-when.today { background: #3d9e5a; }
   .habit-when.future { background: #8a6bb0; }
+  .habit-when.bible { background: #7a6a3a; }
   .card {
     width: 100%;
     max-width: 480px;
@@ -78,6 +79,7 @@
   .source-badge.network { background: #3d9e8f; }
   .source-badge.multi { background: var(--clay); }
   .source-badge.task { background: #a65b8a; }
+  .source-badge.bible { background: #7a6a3a; }
   .dup-warning {
     display: inline-block;
     margin-left: 6px;
@@ -309,6 +311,7 @@
   <button type="button" data-source="multi">🙏 多方</button>
   <button type="button" data-source="task">📋 待辦</button>
   <button type="button" data-source="line">💬 LINE</button>
+  <button type="button" data-source="bible">📖 經文</button>
 </div>
 
 <div class="card">
@@ -400,6 +403,16 @@
 <div class="repeat-row">
   <span>每項朗讀次數：</span>
   <div class="repeat-options" id="repeatOptions">
+    <button type="button" data-count="1">1 次</button>
+    <button type="button" data-count="2">2 次</button>
+    <button type="button" data-count="3">3 次</button>
+    <button type="button" data-count="7">7 次</button>
+  </div>
+</div>
+
+<div class="repeat-row">
+  <span>📖 經文朗讀次數：</span>
+  <div class="repeat-options" id="bibleRepeatOptions">
     <button type="button" data-count="1">1 次</button>
     <button type="button" data-count="2">2 次</button>
     <button type="button" data-count="3">3 次</button>
@@ -644,8 +657,63 @@ const SOURCE_CONFIG = {
     note: { editable: false },
     complete: (item) => apiCallWithRetry(MULTI_API_URL, { action: 'completeTaskItem', taskId: item.id }),
     delete: { show: false } // Google Tasks 沒有刪除，只有標記完成
+  },
+  // 📖 經文（2026-12-04）：和合本上帝版，依台北真理堂 2026 讀經進度表，今天的進度一節一個項目。
+  // 資料是 GitHub Pages 上的靜態檔 bible/days/MM-DD.json（bible/build_days.py 產生），不打 Apps Script。
+  // 「完成」只記在這台裝置的 localStorage（allHtml_bibleDone，只留今天的），隔天自動換成新的進度。
+  bible: {
+    label: '📖 經文', badgeClass: 'bible',
+    text: { editable: false, noAi: true },
+    cycle: { show: false },
+    tag: { show: false },
+    note: { editable: false },
+    complete: (item) => { markBibleDone(item); return Promise.resolve(); },
+    delete: { show: false }
   }
 };
+
+// ===== 📖 經文：今天的讀經進度（2026-12-04）=====
+const BIBLE_DONE_KEY = 'allHtml_bibleDone';
+function bibleTodayKey() {
+  const d = new Date();
+  return String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function loadBibleDone() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(BIBLE_DONE_KEY) || 'null');
+    if (saved && saved.date === bibleTodayKey() && Array.isArray(saved.refs)) return saved;
+  } catch (e) {}
+  return { date: bibleTodayKey(), refs: [] };
+}
+function markBibleDone(item) {
+  const done = loadBibleDone();
+  if (done.date !== item.planDate) return; // 跨過午夜，舊的進度不用記了
+  if (!done.refs.includes(item.id)) done.refs.push(item.id);
+  try { localStorage.setItem(BIBLE_DONE_KEY, JSON.stringify(done)); } catch (e) {}
+}
+let bibleTodayLabel = '';
+function loadBibleToday() {
+  const date = bibleTodayKey();
+  return fetch('bible/days/' + date + '.json', { cache: 'no-cache' })
+    .then(res => {
+      if (res.status === 404) return { label: '', items: [] }; // 進度表沒有這一天（例如 2/29）
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    })
+    .then(data => {
+      bibleTodayLabel = data.label || '';
+      const done = new Set(loadBibleDone().refs);
+      return {
+        items: (data.items || [])
+          .map((v, i) => ({ id: v.ref, idx: i, planDate: date, text: v.text, book: v.book, ch: v.ch, v: v.v }))
+          .filter(v => !done.has(v.id))
+      };
+    });
+}
+// 朗讀：每章第 1 節前面先唸書卷和章（「哈該書第1章。」），其他節只唸經文
+function bibleSpeakText(item) {
+  return (item.v === 1 ? item.book + '第' + item.ch + '章。' : '') + speakableText(item.text);
+}
 
 // 全部項目（四個來源合併後的清單，text 已正規化：網絡禱告用 name 補上）+ 目前依篩選顯示的子集
 let allItems = [];
@@ -656,7 +724,7 @@ let cachePos = 0;
 // 之後再點其他項才是加進去／再點已選的是拿掉（2026-11-11）。
 // 'line' 不是獨立來源：是「待辦」（Google Tasks）裡由 linelog（LINE通知記錄.gs）建立的任務，
 // 標題格式「1 名字：訊息」（LINELOG_PREFIX + who + LINELOG_SEP），篩選時從「待辦」分出來（filterKeyOf）。
-const ALL_SOURCES = ['habit', 'network', 'multi', 'task', 'line'];
+const ALL_SOURCES = ['habit', 'network', 'multi', 'task', 'line', 'bible'];
 function isLinelogTask(item) {
   return item.source === 'task' && /^1 [^：]+：/.test(String(item.text || ''));
 }
@@ -670,6 +738,8 @@ function loadActiveSources() {
     const saved = JSON.parse(localStorage.getItem(FILTER_STORAGE_KEY) || 'null');
     if (Array.isArray(saved)) {
       const valid = saved.filter(s => ALL_SOURCES.includes(s));
+      // 2026-12-04 新增「📖 經文」之前存的「全部」（舊的 5 個來源都選）＝現在的全部
+      if (!saved.includes('bible') && ['habit', 'network', 'multi', 'task', 'line'].every(s => valid.includes(s))) valid.push('bible');
       if (valid.length) return new Set(valid);
     }
   } catch (e) {}
@@ -758,6 +828,7 @@ const el = {
   randomBtn: document.getElementById('randomBtn'),
   speakBtn: document.getElementById('speakBtn'),
   repeatOptions: document.getElementById('repeatOptions'),
+  bibleRepeatOptions: document.getElementById('bibleRepeatOptions'),
   pureReadToggle: document.getElementById('pureReadToggle'),
   randomOrderRow: document.getElementById('randomOrderRow'),
   randomOrderToggle: document.getElementById('randomOrderToggle'),
@@ -1337,6 +1408,7 @@ function loadAll() {
   loadSource(generation, 'network', '網絡', apiCallWithRetry(NETWORK_API_URL, { action: 'getAllItems' }), (item) => { item.text = item.name || ''; });
   loadSource(generation, 'multi', '多方', apiCallWithRetry(MULTI_API_URL, { action: 'getInitData' }));
   loadSource(generation, 'task', '待辦', apiCallWithRetry(MULTI_API_URL, { action: 'getTodayTasksList' }));
+  loadSource(generation, 'bible', '經文', loadBibleToday());
   tasksAllListsForDup = [];
   loadTasksAllListsForDup(generation);
 }
@@ -1477,6 +1549,19 @@ function applyFilter() {
   const pastHabits = viewItems.filter(isPastOneOffHabit);
   if (pastHabits.length) viewItems = pastHabits.concat(viewItems.filter(it => !isPastOneOffHabit(it)));
 
+  // 📖 經文（2026-12-04）：經文照章節順序，跟其他所選來源一項一項交錯（經文、其他、經文、其他…），
+  // 朗讀／翻頁就是「一次經文、一次經文以外所選的標籤」；某一邊用完了，剩下的接在後面。
+  const bibles = viewItems.filter(it => it.source === 'bible').sort((a, b) => a.idx - b.idx);
+  if (bibles.length) {
+    const others = viewItems.filter(it => it.source !== 'bible');
+    const merged = [];
+    for (let i = 0; i < Math.max(bibles.length, others.length); i++) {
+      if (i < bibles.length) merged.push(bibles[i]);
+      if (i < others.length) merged.push(others[i]);
+    }
+    viewItems = merged;
+  }
+
   cachePos = 0;
   renderFromView(0);
   updateBreakdown();
@@ -1488,14 +1573,14 @@ el.randomOrderToggle.addEventListener('change', () => {
 });
 
 function updateBreakdown() {
-  const counts = { habit: 0, network: 0, multi: 0, task: 0, line: 0 };
+  const counts = { habit: 0, network: 0, multi: 0, task: 0, line: 0, bible: 0 };
   const workHours = isWorkHoursNow();
   allItems.forEach(it => { if (!isHiddenHTaskNow(it, workHours)) counts[filterKeyOf(it)]++; });
   const failedSet = new Set(lastFailedSources.map(f => f.source));
   const countLabel = (source, icon) => failedSet.has(source === 'line' ? 'task' : source) ? `${icon}⚠️載入失敗` : `${icon}${counts[source]}`;
 
   el.progressBreakdown.textContent =
-    [countLabel('habit', '🔁'), countLabel('network', '🌐'), countLabel('multi', '🙏'), countLabel('task', '📋'), countLabel('line', '💬')].join(' ');
+    [countLabel('habit', '🔁'), countLabel('network', '🌐'), countLabel('multi', '🙏'), countLabel('task', '📋'), countLabel('line', '💬'), countLabel('bible', '📖')].join(' ');
 
   if (lastFailedSources.length) {
     el.progressBreakdown.title = '點一下重新整理失敗的來源';
@@ -1669,6 +1754,14 @@ function isPastOneOffHabit(item) {
 }
 
 function renderHabitWhen(item) {
+  if (item && item.source === 'bible') {
+    el.habitWhen.className = 'habit-when bible';
+    el.habitWhen.textContent = item.book + ' ' + item.ch + ':' + item.v;
+    el.habitWhen.title = '今天的進度：' + bibleTodayLabel;
+    el.habitWhen.style.display = 'inline-block';
+    return;
+  }
+  el.habitWhen.removeAttribute('title');
   if (!item || item.source !== 'habit') {
     el.habitWhen.style.display = 'none';
     return;
@@ -2128,7 +2221,8 @@ el.completeBtn.addEventListener('click', () => {
   const item = currentItem();
   const config = currentConfig();
   if (!item || !config || !config.complete) return;
-  if (!completionAllowed()) return;
+  // 經文一節很短、只記在這台裝置，不套防誤觸（2 秒／30 秒 4 項）
+  if (item.source !== 'bible' && !completionAllowed()) return;
   clearTimeout(saveTimer);
   saveTimer = null;
   clearTimeout(noteSaveTimer);
@@ -2524,6 +2618,22 @@ el.repeatOptions.addEventListener('click', (e) => {
   updateRepeatButtons();
 });
 updateRepeatButtons();
+
+// 📖 經文的朗讀次數另外設定（2026-12-04），預設 1 次
+let bibleRepeatCount = parseInt(localStorage.getItem('allHtml_bibleRepeatCount'), 10) || 1;
+function updateBibleRepeatButtons() {
+  el.bibleRepeatOptions.querySelectorAll('button').forEach(btn => {
+    btn.classList.toggle('active', parseInt(btn.dataset.count, 10) === bibleRepeatCount);
+  });
+}
+el.bibleRepeatOptions.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-count]');
+  if (!btn) return;
+  bibleRepeatCount = parseInt(btn.dataset.count, 10);
+  localStorage.setItem('allHtml_bibleRepeatCount', String(bibleRepeatCount));
+  updateBibleRepeatButtons();
+});
+updateBibleRepeatButtons();
 
 function loadVoices() {
   const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
@@ -2956,12 +3066,15 @@ function noteSpoken(item) {
 
 function textOfItem(item) {
   if (!item) return '';
+  if (item.source === 'bible') return bibleSpeakText(item);
   return joinSpeak([speakableText(item.text), noteSpoken(item) ? speakableText(item.note) : '', speakableCycle(item.cycle)]);
 }
 
 // 朗讀內容＝卡片文字＋備註（2026-11-12：網絡禱告等有備註的項目，備註也要一起唸）。
 // 用畫面上的備註框，所以可編輯備註改到一半也會唸最新內容；沒顯示備註就只唸文字。
 function speakTextOfCard() {
+  const cur = currentItem();
+  if (cur && cur.source === 'bible') return bibleSpeakText(cur);
   const text = speakableText(el.itemText.value);
   const note = el.noteText.style.display !== 'none' && noteSpoken(currentItem()) ? speakableText(el.noteText.value) : '';
   const cycle = el.cycleRow.style.display !== 'none' ? speakableCycle(el.cycleSelect.value) : '';
@@ -2988,10 +3101,13 @@ async function runAutoPlay() {
       if (viewItems.length > 1) prefetchZephyr(textOfItem(viewItems[(cachePos + 1) % viewItems.length]));
 
       let spokeOk = true;
-      for (let i = 0; i < repeatCount; i++) {
+      // 經文用自己的朗讀次數；只唸 1 次時不唸遍數「1」
+      const isBible = viewItems[cachePos] && viewItems[cachePos].source === 'bible';
+      const times = isBible ? bibleRepeatCount : repeatCount;
+      for (let i = 0; i < times; i++) {
         if (!autoPlayActive) return;
-        el.speakBtn.textContent = `⏹ 停止朗讀（${i + 1}/${repeatCount}）`;
-        if (!(await speakOnePass(speakTextOfCard(), i + 1))) spokeOk = false;
+        el.speakBtn.textContent = `⏹ 停止朗讀（${i + 1}/${times}）`;
+        if (!(await speakOnePass(speakTextOfCard(), isBible && times === 1 ? null : i + 1))) spokeOk = false;
         if (autoPlayInterrupted) break;
       }
       if (!autoPlayActive) return;
