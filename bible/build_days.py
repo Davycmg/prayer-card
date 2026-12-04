@@ -44,6 +44,18 @@ def load_vpl(path):
                 verses[(m.group(1), int(m.group(2)))][int(m.group(3))] = clean(m.group(4))
     return verses
 
+def load_bridges():
+    """verse-bridges.txt：和合本合併的節（例如詩135:1-2 印成一節），回傳 {(book, ch, a): b}"""
+    bridges = {}
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'verse-bridges.txt')
+    for line in open(path, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        code, ch, rng = line.split()
+        a, b = rng.split('-')
+        bridges[(code, int(ch), int(a))] = int(b)
+    return bridges
+
 def parse_seg(seg):
     """'撒上1-3' / '俄1' / '詩119:1-16' -> (abbr, [(ch, vFrom|None, vTo|None)])"""
     abbr = next(a for a in ABBRS if seg.startswith(a))
@@ -59,6 +71,9 @@ def parse_seg(seg):
 
 def main(vpl_path):
     verses = load_vpl(vpl_path)
+    bridges = load_bridges()
+    for (code, ch, a), b in bridges.items():
+        assert a in verses[(code, ch)] and not any(v in verses[(code, ch)] for v in range(a + 1, b + 1)), (code, ch, a, b)
     chapters_in_book = defaultdict(set)
     for (book, ch) in verses:
         chapters_in_book[book].add(ch)
@@ -86,7 +101,9 @@ def main(vpl_path):
                 for v in sorted(vs):
                     if vf is not None and not (vf <= v <= vt):
                         continue
-                    items.append({'ref': f'{abbr}{ch}:{v}', 'book': name, 'ch': ch, 'v': v, 'text': vs[v]})
+                    vto = bridges.get((code, ch, v))
+                    vlabel = f'{v}-{vto}' if vto else str(v)
+                    items.append({'ref': f'{abbr}{ch}:{vlabel}', 'book': name, 'ch': ch, 'v': v, 'vl': vlabel, 'text': vs[v]})
         data = {'date': date, 'label': '；'.join(' '.join(parts).split()), 'items': items}
         with open(os.path.join(out_dir, date + '.json'), 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
