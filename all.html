@@ -420,7 +420,7 @@
     <input type="checkbox" id="voiceCmdToggle" checked>
     <span class="slider"></span>
   </label>
-  <span>🎤 朗讀時聽語音指令（更多／更少／完成／下一項／安祺／停止／完整）</span>
+  <span>🎤 朗讀時聽語音指令（更多／更少／完成／下一項／安祺／停止／完整，以及週期：兩天…十年）</span>
 </div>
 <div class="toggle-row" id="voiceCmdHeard" style="display:none; margin-top:4px;"></div>
 
@@ -2437,14 +2437,18 @@ function shiftCycleAndComplete(direction) {
 
   // 多方禱告用 CYCLE_ORDER（表單回覆1 的週期值）；網絡禱告用 dg-network 的週期選項（由密到疏同一順序）
   const order = item.source === 'network' ? NETWORK_CYCLE_OPTIONS : CYCLE_ORDER.map(code => CYCLE_MAP[code]);
-  const apiUrl = item.source === 'network' ? NETWORK_API_URL : MULTI_API_URL;
   const idx = order.indexOf(item.cycle);
   if (idx === -1) { showStatus('週期是空的（紅色），請先在上面選好週期才能用這個按鈕', true); return; }
   const newIdx = idx + direction;
   if (newIdx < 0) { showStatus('已經是最密集的週期了'); return; }
   if (newIdx >= order.length) { showStatus('已經是最疏鬆的週期了'); return; }
 
-  const newCycle = order[newIdx];
+  setCycleAndComplete(item, order[newIdx]);
+}
+
+// 把週期改成 newCycle 再標記完成（禱告更多／更少、語音週期指令共用）
+function setCycleAndComplete(item, newCycle) {
+  const apiUrl = item.source === 'network' ? NETWORK_API_URL : MULTI_API_URL;
   const row = item.row;
   if (!completionAllowed()) return;
 
@@ -3099,7 +3103,35 @@ const VOICE_COMMANDS = [
   { name: '下一項', re: /下一[項项個个則则條条]|^下一$/, btn: () => el.nextBtn },
   { name: '完整', re: /完整/, run: voiceSpeakFull },
   { name: '完成', re: /完成/, btn: () => el.completeBtn },
+  // 2026-12-04 每個週期一個兩字指令＝把週期改成那個、然後完成（同禱告更多／更少）
+  { name: '兩天', re: /[兩两二2]天/, cycle: '2' },
+  { name: '三天', re: /[三3]天/, cycle: '3' },
+  { name: '四天', re: /[四4]天/, cycle: '4' },
+  { name: '五天', re: /[五5]天/, cycle: '5' },
+  { name: '每天', re: /每[天日]/, cycle: 'D' },
+  { name: '每週', re: /每[週周]|每[個个]?禮拜/, cycle: 'W' },
+  { name: '兩週', re: /[兩两二2][週周]|[兩两二2]個?禮拜/, cycle: 'DW' },
+  { name: '每月', re: /每[個个]?月/, cycle: 'M' },
+  { name: '兩月', re: /[兩两二2][個个]?月/, cycle: '2M' },
+  { name: '每季', re: /每季|一季/, cycle: 'S' },
+  { name: '半年', re: /半年/, cycle: 'HY' },
+  { name: '每年', re: /每年|一年/, cycle: 'Y' },
+  { name: '三年', re: /[三3]年/, cycle: '3Y' },
+  { name: '十年', re: /十年|10年/, cycle: '10Y' },
 ];
+
+function voiceSetCycle(code) {
+  const item = currentItem();
+  if (!item || (item.source !== 'multi' && item.source !== 'network')) { showStatus('這一項不能改週期（只有多方禱告、網絡禱告可以）', true); return; }
+  let newCycle = CYCLE_MAP[code];
+  if (item.source === 'network') {
+    newCycle = newCycle.replace(/^[0-9A-Za-z]+/, '');
+    if (NETWORK_CYCLE_OPTIONS.indexOf(newCycle) === -1) { showStatus('網絡禱告沒有「' + newCycle + '」這個週期', true); return; }
+  }
+  // 朗讀本身會唸出目前週期，同一個週期不處理，避免喇叭外放時被自己的聲音觸發
+  if (item.cycle === newCycle) { showStatus('已經是「' + newCycle + '」了，要完成請說「完成」'); return; }
+  setCycleAndComplete(item, newCycle);
+}
 const el_voiceCmdToggle = document.getElementById('voiceCmdToggle');
 const el_voiceCmdHeard = document.getElementById('voiceCmdHeard');
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -3159,6 +3191,7 @@ function handleVoiceTranscript(text) {
   if (now - voiceLastCmdAt < VOICE_CMD_COOLDOWN_MS) return true;
   voiceLastCmdAt = now;
   showVoiceHeard('🎤 聽到：「' + cmd.name + '」');
+  if (cmd.cycle) { voiceSetCycle(cmd.cycle); return true; }
   if (cmd.run) { cmd.run(); return true; }
   const btn = cmd.btn();
   // 按鈕沒顯示（例如不是多方禱告就沒有禱告更多／更少）就不執行
