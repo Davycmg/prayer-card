@@ -390,9 +390,9 @@
 
 <div id="highlightSettings" class="panel" style="display:none;">
   <h3>⚙️ 今天的 Highlight 設定</h3>
-  <div class="hl-group-title">⭐ Highlight（參加抽籤）</div>
+  <div class="hl-group-title">⭐ Highlight（參加抽籤；點兩下移回候選區）</div>
   <div id="highlightInputs" class="hl-grid"></div>
-  <div class="hl-group-title">📝 候選區（不抽籤，先記著；點兩下移到上面參加抽籤）</div>
+  <div class="hl-group-title">📝 候選區（不抽籤，先記著；點兩下移到上面參加抽籤、點三下刪除）</div>
   <div id="highlightCandidateInputs" class="hl-grid hl-candidates"></div>
   <div id="highlightMoveStatus" class="hl-move-status"></div>
   <label class="hl-minutes">每次計時
@@ -707,7 +707,7 @@ document.getElementById('exportTasksBtn').addEventListener('click', async functi
 // 計時中的狀態只存在這台裝置（localStorage），重新整理頁面可以接續。
 const HIGHLIGHT_SETTINGS_KEY = 'homeHtml_highlightSettings';
 const HIGHLIGHT_SESSION_KEY = 'homeHtml_highlightSession';
-const HIGHLIGHT_MAX = 7;
+const HIGHLIGHT_MAX = 12; // 第 1 個固定是 Google Task（2026-12-04 從 7 改 12）
 const HIGHLIGHT_CANDIDATE_MAX = 30; // 候選區：只是先記著，不參加抽籤（2026-12-03 從 7 改 30）
 const HIGHLIGHT_GOOGLE_TASK = 'Google Task';
 
@@ -800,6 +800,7 @@ function openHighlightSettings() {
       input.className = 'hl-item-input';
       input.placeholder = `Highlight ${i + 1}`;
       input.value = settings.items[i - 1] || '';
+      attachMultiTap(input, n => { if (n >= 2) moveHighlightToCandidate(input); });
     }
     box.appendChild(row);
   }
@@ -813,7 +814,10 @@ function openHighlightSettings() {
     input.className = 'hl-candidate-input';
     input.placeholder = `候選 ${i + 1}`;
     input.value = settings.candidates[i] || '';
-    attachDoubleTap(input, () => moveCandidateToHighlight(input));
+    attachMultiTap(input, n => {
+      if (n >= 3) removeCandidate(input);
+      else if (n === 2) moveCandidateToHighlight(input);
+    });
     row.appendChild(input);
     candBox.appendChild(row);
   }
@@ -823,19 +827,71 @@ function openHighlightSettings() {
   document.getElementById('highlightSettings').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// 候選區點兩下 → 移到 Highlight（參加抽籤）（2026-12-03）。
-// 手機上 dblclick 不可靠，所以自己用兩次 click 的間隔判斷（400ms 內算兩下）。
-function attachDoubleTap(input, handler) {
+// 點幾下（2026-12-03／12-04）：候選區點兩下 → 移到 Highlight；候選區點三下 → 刪除；Highlight 點兩下 → 回到候選區。
+// 手機上 dblclick 不可靠，所以自己數 click：每下間隔 400ms 內算連續，最後一下之後停 400ms 才依次數執行
+// （要等一下，才分得出是兩下還是三下）。
+function attachMultiTap(input, handler) {
+  let count = 0;
   let lastTap = 0;
+  let timer = null;
   input.addEventListener('click', function () {
     const now = Date.now();
-    if (now - lastTap < 400) {
-      lastTap = 0;
-      handler();
-    } else {
-      lastTap = now;
-    }
+    count = (now - lastTap < 400) ? count + 1 : 1;
+    lastTap = now;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const n = count;
+      count = 0;
+      if (n >= 2) handler(n);
+    }, 400);
   });
+}
+
+function flashInput(input) {
+  input.classList.add('hl-just-moved');
+  setTimeout(() => input.classList.remove('hl-just-moved'), 1500);
+}
+
+function saveHighlightFormNow(status) {
+  return saveHighlightSettings(collectHighlightForm())
+    .then(() => { status.textContent = status.textContent.replace('儲存中...', '已儲存'); })
+    .catch(err => { status.textContent = '同步到其他裝置失敗（這台裝置已先存好）：' + err.message; })
+    .finally(renderHighlightSummary);
+}
+
+// Highlight 點兩下 → 放回候選區第一個空格（候選區已有同樣文字就只從 Highlight 拿掉），接著直接存
+function moveHighlightToCandidate(itemInput) {
+  const status = document.getElementById('highlightMoveStatus');
+  const text = itemInput.value.trim();
+  if (!text) return;
+  itemInput.blur();
+  const candInputs = Array.from(document.querySelectorAll('.hl-candidate-input'));
+  if (candInputs.some(el => el.value.trim() === text)) {
+    itemInput.value = '';
+    status.textContent = `「${text}」已經在候選區，已從 Highlight 拿掉，儲存中...`;
+  } else {
+    const slot = candInputs.find(el => !el.value.trim());
+    if (!slot) {
+      status.textContent = `候選區已經滿了（${HIGHLIGHT_CANDIDATE_MAX} 格），請先清掉一格再移回去`;
+      return;
+    }
+    slot.value = text;
+    itemInput.value = '';
+    flashInput(slot);
+    status.textContent = `已把「${text}」移回候選區，儲存中...`;
+  }
+  saveHighlightFormNow(status);
+}
+
+// 候選區點三下 → 刪除這一格，接著直接存
+function removeCandidate(candInput) {
+  const status = document.getElementById('highlightMoveStatus');
+  const text = candInput.value.trim();
+  if (!text) return;
+  candInput.blur();
+  candInput.value = '';
+  status.textContent = `已從候選區刪除「${text}」，儲存中...`;
+  saveHighlightFormNow(status);
 }
 
 function collectHighlightForm() {
@@ -856,23 +912,19 @@ function moveCandidateToHighlight(candInput) {
   const itemInputs = Array.from(document.querySelectorAll('.hl-item-input'));
   if (itemInputs.some(el => el.value.trim() === text)) {
     candInput.value = '';
-    status.textContent = `「${text}」已經在 Highlight 裡，已從候選區拿掉`;
+    status.textContent = `「${text}」已經在 Highlight 裡，已從候選區拿掉，儲存中...`;
   } else {
     const slot = itemInputs.find(el => !el.value.trim());
     if (!slot) {
-      status.textContent = 'Highlight 已經滿了（7 格），請先清掉一格再移過去';
+      status.textContent = `Highlight 已經滿了（${HIGHLIGHT_MAX} 格），請先清掉一格再移過去`;
       return;
     }
     slot.value = text;
     candInput.value = '';
-    slot.classList.add('hl-just-moved');
-    setTimeout(() => slot.classList.remove('hl-just-moved'), 1500);
+    flashInput(slot);
     status.textContent = `已把「${text}」移到 Highlight，儲存中...`;
   }
-  saveHighlightSettings(collectHighlightForm())
-    .then(() => { status.textContent = status.textContent.replace('儲存中...', '已儲存'); })
-    .catch(err => { status.textContent = '同步到其他裝置失敗（這台裝置已先存好）：' + err.message; })
-    .finally(renderHighlightSummary);
+  saveHighlightFormNow(status);
 }
 
 document.getElementById('highlightSettingsBtn').addEventListener('click', function (e) {

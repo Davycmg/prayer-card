@@ -1888,7 +1888,7 @@ function startHighlightSession(text, startMs, minutes) {
 
 // 「今天的 Highlight」設定（Highlight 清單、是否含 Google Task、計時分鐘數），存在 PropertiesService 讓各裝置同步
 const HIGHLIGHT_SETTINGS_PROP_KEY = 'highlightSettings';
-const HIGHLIGHT_MAX_ITEMS = 6; // 另外第 1 個固定是 Google Task，合計最多 7 個
+const HIGHLIGHT_MAX_ITEMS = 11; // 另外第 1 個固定是 Google Task，合計最多 12 個（2026-12-04 從 7 改 12）
 const HIGHLIGHT_MAX_CANDIDATES = 30; // 候選區（不參加抽籤，2026-12-03 從 7 改 30）
 const HIGHLIGHT_CANDIDATE_MAX_CHARS = 80; // 每個候選最多字數（PropertiesService 單一值上限約 9KB）
 
