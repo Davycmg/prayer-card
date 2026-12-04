@@ -183,9 +183,10 @@
   .controls.triple .btn { font-size: 14px; padding: 14px 2px; }
   .delete-row { width: 100%; max-width: 480px; display: flex; justify-content: center; margin-top: 10px; }
   .delete-row button {
-    padding: 8px 18px; border-radius: 8px; border: 1px solid var(--border);
-    background: transparent; color: var(--text-danger); font-size: 13px; opacity: 0.6;
+    width: 100%; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--border);
+    background: transparent; color: var(--text-danger); font-size: 16px; opacity: 0.85;
   }
+  .delete-row button.armed { background: var(--text-danger); color: white; opacity: 1; }
   .delete-row button:active { opacity: 1; }
   .ai-row { display: flex; justify-content: flex-end; gap: 6px; margin: 4px 0 2px; }
   .ai-row button {
@@ -1728,6 +1729,7 @@ function setTextareaEditable(ta, editable) {
 })();
 
 function renderFromView(pos) {
+  if (deleteArmedKey) disarmDelete(); // 換項目就取消待確認的刪除
   if (viewItems.length === 0) {
     renderEmptyState();
     return;
@@ -2337,11 +2339,31 @@ el.completeBtn.addEventListener('click', () => {
   });
 });
 
+// 刪除：點兩下就刪（2026-12-04，不再跳 confirm 視窗）。第一下按鈕變紅「再按一次刪除」，
+// DELETE_ARM_MS 內再按一下才刪；換到別的項目會取消。
+const DELETE_ARM_MS = 2500;
+var deleteArmedKey = null; // var：renderFromView 在上面定義，避免 TDZ
+var deleteArmTimer = null;
+var DELETE_BTN_TEXT = el.deleteBtn.textContent;
+function disarmDelete() {
+  deleteArmedKey = null;
+  clearTimeout(deleteArmTimer);
+  el.deleteBtn.classList.remove('armed');
+  el.deleteBtn.textContent = DELETE_BTN_TEXT;
+}
 el.deleteBtn.addEventListener('click', () => {
   const item = currentItem();
   const config = currentConfig();
   if (!item || !config || !config.delete.show) return;
-  if (config.delete.confirmBeforeDelete !== false && !confirm(config.delete.confirmText)) return;
+  if (deleteArmedKey !== item) {
+    disarmDelete();
+    deleteArmedKey = item;
+    el.deleteBtn.classList.add('armed');
+    el.deleteBtn.textContent = '🗑 再按一次刪除';
+    deleteArmTimer = setTimeout(disarmDelete, DELETE_ARM_MS);
+    return;
+  }
+  disarmDelete();
   clearTimeout(saveTimer);
   saveTimer = null;
   clearTimeout(noteSaveTimer);
