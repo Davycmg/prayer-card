@@ -94,7 +94,9 @@ Google Sheets + Apps Script 禱告卡片工具。`.clasp.json`、`.github/workfl
 
 候選區 30 格（2026-12-03，`HIGHLIGHT_CANDIDATE_MAX`／`HIGHLIGHT_MAX_CANDIDATES`，每格最多 80 字）。all.html 每種來源的卡片都有「⭐ 進入 Highlight 候選區」按鈕：打禱告卡 action `addHighlightCandidate`（`text`＝卡片文字）放進第一個空格，已在候選區不重複加、30 格滿了回錯誤（ScriptLock）。不提供復原，到首頁設定刪掉即可。首頁要重新整理才會看到新加的候選。
 
-候選區的格子點兩下（2026-12-03，手機用兩次 click 間隔 400ms 判斷，`attachDoubleTap`）＝移到 Highlight 第一個空格參加抽籤、從候選區拿掉，並立即存檔（`moveCandidateToHighlight`，面板不關）；Highlight 已有同樣文字就只從候選區拿掉；7 格滿了就提示先清一格。純前端，merge 進 main 就生效。
+候選區的格子點兩下（2026-12-03，手機用兩次 click 間隔 400ms 判斷，`attachDoubleTap`）＝移到 Highlight 第一個空格參加抽籤、從候選區拿掉，並立即存檔（`moveCandidateToHighlight`，面板不關）；Highlight 已有同樣文字就只從候選區拿掉；Highlight 滿了就提示先清一格。純前端，merge 進 main 就生效。
+
+Highlight 改成 12 格（2026-12-04，第 1 格仍是 Google Task；前端 `HIGHLIGHT_MAX`、後端 `HIGHLIGHT_MAX_ITEMS`=11）。點擊改成 `attachMultiTap` 數次數（每下間隔 400ms 內算連續，停 400ms 後才執行，才分得出兩下／三下）：Highlight 點兩下＝移回候選區第一個空格（`moveHighlightToCandidate`，候選區已有就只拿掉）；候選區點兩下＝移到 Highlight、點三下＝刪除（`removeCandidate`）。都立即存檔。
 
 ## 日曆記錄的長度上限（隨機抽待辦任務／Highlight）
 
