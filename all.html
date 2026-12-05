@@ -252,6 +252,8 @@
   .trash-empty-msg { text-align: center; color: var(--text-sub); font-size: 14px; padding: 32px 0; }
   .trash-item { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); }
   .trash-item-main { flex: 1; min-width: 0; }
+  .oplog-jumpable .trash-item-main { cursor: pointer; }
+  .oplog-jumpable .trash-item-text { color: var(--teal); text-decoration: underline; text-underline-offset: 3px; }
   .trash-item-text { font-size: 14px; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .trash-item-meta { font-size: 11px; color: var(--text-sub); margin-top: 2px; }
   .trash-item-actions { display: flex; gap: 6px; flex-shrink: 0; }
@@ -1296,10 +1298,61 @@ function renderOpLog() {
       armConfirmButton(undoBtn, '確認復原', () => undoOpLogEntry(entry, undoBtn));
       actions.appendChild(undoBtn);
     }
+    if (opLogJumpTarget(entry)) {
+      row.classList.add('oplog-jumpable');
+      main.title = '點一下跳到這個條目';
+      main.addEventListener('click', () => jumpToOpLogEntry(entry));
+    }
     row.appendChild(main);
     row.appendChild(actions);
     el.opLogList.appendChild(row);
   });
+}
+
+// 2026-12-06：「復原完成」（以及已被復原的「完成」）點一下就跳到那個條目（項目回到清單後才找得到）
+function opLogJumpTarget(entry) {
+  if (entry.state !== 'ok') return null;
+  const p = entry.params || {};
+  const isUndoComplete = entry.action === 'undoCompleteByRow' || entry.action === 'uncompleteTaskItem';
+  const isUndoneComplete = entry.undone && (entry.action === 'completeByRow' || entry.action === 'completeTaskItem');
+  if (!isUndoComplete && !isUndoneComplete) return null;
+  if (p.taskId) return { source: 'task', taskId: p.taskId };
+  if (p.row === undefined && !p.expect) return null;
+  return { source: entry.baseUrl === NETWORK_API_URL ? 'network' : 'multi', row: p.row, text: p.expect };
+}
+function findOpLogJumpItem(target) {
+  if (target.taskId) return allItems.find(it => it.source === 'task' && it.id === target.taskId);
+  const same = allItems.filter(it => it.source === target.source);
+  return (target.text && same.find(it => it.text === target.text && String(it.row) === String(target.row)))
+    || (target.text && same.find(it => it.text === target.text))
+    || (!target.text && same.find(it => String(it.row) === String(target.row)));
+}
+function jumpToOpLogEntry(entry) {
+  const target = opLogJumpTarget(entry);
+  if (!target) return;
+  const item = findOpLogJumpItem(target);
+  if (!item) {
+    showStatus('清單裡找不到「' + (entry.text || '') + '」（可能還在載入，或已經又完成／刪除了）', true);
+    return;
+  }
+  if (isHiddenHTaskNow(item, isWorkHoursNow())) {
+    showStatus('上班時間不顯示 H 開頭的待辦，找不到「' + (entry.text || '') + '」', true);
+    return;
+  }
+  stopSpeakingIfNeeded();
+  flushPendingSaveIfAny();
+  const key = filterKeyOf(item);
+  if (!activeSources.has(key)) {
+    activeSources.add(key);
+    saveActiveSources();
+    updateFilterButtonsUI();
+    applyFilter();
+  }
+  const pos = viewItems.indexOf(item);
+  if (pos === -1) { showStatus('清單裡找不到「' + (entry.text || '') + '」', true); return; }
+  el.opLogOverlay.classList.remove('show');
+  renderFromView(pos);
+  showStatus('已跳到：' + (entry.text || ''));
 }
 
 function resendOpLogEntry(entry, btn) {
