@@ -118,6 +118,8 @@ Highlight 改成 12 格（2026-12-04，第 1 格仍是 Google Task；前端 `HIG
 
 歷程裡成功的動作旁有「復原」鈕（按兩下確認）。後端回傳復原需要的資料、存進歷程的 `result`：`completeByRow` 回 `oldDate`（原本空白回空字串）→ 復原打 `undoCompleteByRow`（把 E 欄改回、今日完成數減一）；`deleteByRow` 回 `trashRow` → `undoDeleteByRow`（先用文字確認垃圾桶列號，對不上從下往上找同文字，救回附加到最後一列）；`updateFieldByRow`（改文字／週期／標籤）回 `oldValue` → 再打同一個 update 改回去（改文字時 `expect` 用新文字）；`completeTaskItem` 回 `listId` → `uncompleteTaskItem`（改回 needsAction）。不能復原：習慣（日曆）、改待辦標題、改版前的舊記錄。後端部分要手動發布新版本才生效。
 
+歷程裡的「復原完成」，以及已經被復原的「完成」（2026-12-06）：點文字（綠色底線）就關掉歷程、跳到那張卡片（`jumpToOpLogEntry()`，用 `taskId` 或「文字＋列號」在目前清單裡找）。那個來源的篩選沒開的話會自動加進去；剛復原、清單還在重新載入時找不到，會提示稍後再點。純前端，merge 進 main 就生效。
+
 網絡禱告（2026-10-31，`dg-network/Code.js`）：all.html 打 dg-network 的列號動作現在都帶 `expect`（姓名），`handleCardApi_` 用 `resolveRowByName_` 確認／找回列號。`completeByRow_` 回 `oldThis`／`oldNext`（F／G 欄完成前的值，`serializeCell_` 序列化，日期存成 `{"d":ISO}`）→ 復原打 `undoCompleteByRow`；dg-network 沒有垃圾桶，`deleteByRow_` 回整列 `rowValues` → 復原打 `restoreRow`（加回最後一列）；`updateFieldByRow_`（週期／備註）回 `oldValue`。dg-network 也要另外手動發布新版本（部署網址 `AKfycbxVIblg…`）。
 
 ## query.html「引號標籤」（2026-10-30）
