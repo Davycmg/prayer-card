@@ -1,0 +1,322 @@
+// ========== 代禱事項：網絡禱告的備註依換行拆成一張一張卡片（all.html「🌿 事項」，2026-12-06） ==========
+// 備註（「表單回覆 1」D 欄）是事項文字的唯一來源：備註每一行（去掉空白行、同一人重複的行只算一次）＝一個事項。
+// 所以在網絡卡片改備註，事項卡片下次載入就跟著變；在事項卡片改文字／刪除，也是直接改備註裡那一行。
+//
+// 每個事項自己的週期與日期存在「代禱事項」分頁（第一次用自動建立），一列＝姓名 × 事項：
+//   A 代禱對象（姓名）  B 事項（備註裡那一行）  C 週期（空白＝沿用這個人的週期）  D 本次代禱  E 下次代禱
+// - 還沒有紀錄的事項：跟著這個人的「下次代禱」（主表 G 欄）出現，第一次完成／改週期才建這一列。
+// - 事項完成只改這個分頁，不動主表 F／G 欄（姓名卡片照舊自己完成）。
+// - 備註裡已經刪掉的行，這裡的紀錄會留著但不再顯示（之後同一行文字加回來會接續原本的日期）。
+
+const NOTE_ITEM_SHEET_NAME = '代禱事項';
+const NOTE_ITEM_COL = { NAME: 1, TEXT: 2, CYCLE: 3, THIS: 4, NEXT: 5 };
+
+function getNoteItemSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(NOTE_ITEM_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(NOTE_ITEM_SHEET_NAME);
+    sheet.getRange(1, 1, 1, 5).setValues([['代禱對象', '事項', '週期（空白＝沿用此人週期）', '本次代禱', '下次代禱']]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function noteItemNorm_(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim();
+}
+
+// 備註 → 事項清單（依出現順序、去掉空白行與重複）
+function splitNoteLines_(note) {
+  const out = [];
+  String(note || '').split(/\r?\n/).forEach(line => {
+    const t = noteItemNorm_(line);
+    if (t && out.indexOf(t) === -1) out.push(t);
+  });
+  return out;
+}
+
+function noteItemKey_(name, text) {
+  return noteItemNorm_(name) + '\u0001' + noteItemNorm_(text);
+}
+
+// 讀「代禱事項」分頁：key → { r, name, text, cycle, thisVal, nextVal }
+function readNoteItemRows_(sheet) {
+  const map = {};
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return map;
+  sheet.getRange(2, 1, lastRow - 1, 5).getValues().forEach((v, i) => {
+    const name = noteItemNorm_(v[0]);
+    const text = noteItemNorm_(v[1]);
+    if (!name || !text) return;
+    const key = noteItemKey_(name, text);
+    if (map[key]) return; // 重複的列只認第一列
+    map[key] = { r: i + 2, name: name, text: text, cycle: noteItemNorm_(v[2]), thisVal: v[3], nextVal: v[4] };
+  });
+  return map;
+}
+
+// 主表每個人（同名合併）：姓名 → { row（第一列）, name, cycle（最短）, lines, nextVal（各列最早的下次代禱） }
+function readNotePersons_() {
+  const sheet = getSheet_();
+  const lastRow = sheet.getLastRow();
+  const persons = {};
+  const order = [];
+  if (lastRow < 2) return { persons: persons, order: order };
+  sheet.getRange(2, 1, lastRow - 1, 7).getValues().forEach((v, i) => {
+    const name = noteItemNorm_(v[COL.NAME - 1]);
+    if (!name) return;
+    let p = persons[name];
+    if (!p) {
+      p = persons[name] = { row: i + 2, name: name, cycles: [], lines: [], nextVal: v[COL.NEXT - 1] };
+      order.push(name);
+    } else if (isDueToday_(v[COL.NEXT - 1])) {
+      p.nextVal = v[COL.NEXT - 1]; // 同名的列只要有一列到期，這個人就算到期（跟 getAllItems_ 一致）
+    }
+    const cycle = noteItemNorm_(v[COL.CYCLE - 1]);
+    if (cycle && p.cycles.indexOf(cycle) === -1) p.cycles.push(cycle);
+    splitNoteLines_(v[COL.NOTE - 1]).forEach(t => { if (p.lines.indexOf(t) === -1) p.lines.push(t); });
+  });
+  order.forEach(name => {
+    const p = persons[name];
+    p.cycle = p.cycles.length > 1 ? pickShortestCycle_(p.cycles) : (p.cycles[0] || '');
+  });
+  return { persons: persons, order: order };
+}
+
+function formatNoteItemDate_(v) {
+  return v instanceof Date && !isNaN(v.getTime()) ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy/MM/dd') : '';
+}
+
+// 今天要代禱的事項
+function getNoteItems_() {
+  const data = readNotePersons_();
+  const state = readNoteItemRows_(getNoteItemSheet_());
+  const items = [];
+  data.order.forEach(name => {
+    const p = data.persons[name];
+    p.lines.forEach(text => {
+      const s = state[noteItemKey_(name, text)];
+      const nextVal = s && s.nextVal !== '' && s.nextVal !== null ? s.nextVal : p.nextVal;
+      if (!isDueToday_(nextVal)) return;
+      items.push({
+        name: name, text: text, row: p.row,
+        cycle: (s && s.cycle) || p.cycle, ownCycle: !!(s && s.cycle), personCycle: p.cycle,
+        lastDate: s ? formatNoteItemDate_(s.thisVal) : ''
+      });
+    });
+  });
+  return { items: items, total: items.length };
+}
+
+// 確認這個人的備註裡真的有這一行（避免對已經改掉的事項操作）
+function requireNoteItem_(name, text) {
+  name = noteItemNorm_(name);
+  text = noteItemNorm_(text);
+  if (!name || !text) throw new Error('姓名和事項都要有');
+  const p = readNotePersons_().persons[name];
+  if (!p) throw new Error('找不到「' + name.slice(0, 30) + '」，可能已被刪除或改名');
+  if (p.lines.indexOf(text) === -1) throw new Error('「' + name.slice(0, 20) + '」的備註裡已經沒有「' + text.slice(0, 30) + '」，可能剛被改過，請重新整理');
+  return p;
+}
+
+// 找事項紀錄列，沒有就新增一列（週期空白＝沿用此人週期）
+function ensureNoteItemRow_(sheet, name, text) {
+  const key = noteItemKey_(name, text);
+  const s = readNoteItemRows_(sheet)[key];
+  if (s) return s;
+  sheet.appendRow([noteItemNorm_(name), noteItemNorm_(text), '', '', '']);
+  return readNoteItemRows_(sheet)[key];
+}
+
+function completeNoteItem_(name, text) {
+  return withGroupLock_(() => {
+    const p = requireNoteItem_(name, text);
+    const sheet = getNoteItemSheet_();
+    const s = ensureNoteItemRow_(sheet, name, text);
+    const cycle = s.cycle || p.cycle;
+    const now = new Date();
+    let base = s.nextVal;
+    if (!(base instanceof Date) || isNaN(base.getTime())) base = p.nextVal;
+    if (!(base instanceof Date) || isNaN(base.getTime())) base = now;
+    let next = computeNextDate_(base, cycle);
+    let guard = 0;
+    while (next <= now && guard < 500) {
+      next = computeNextDate_(next, cycle);
+      guard++;
+    }
+    const oldThis = serializeCell_(s.thisVal);
+    const oldNext = serializeCell_(s.nextVal);
+    sheet.getRange(s.r, NOTE_ITEM_COL.THIS).setValue(now).setNumberFormat('yyyy/MM/dd HH:mm:ss');
+    sheet.getRange(s.r, NOTE_ITEM_COL.NEXT).setValue(next).setNumberFormat('yyyy/MM/dd HH:mm:ss');
+    recordPrayerCompleted_();
+    return { success: true, oldThis: oldThis, oldNext: oldNext, newDate: formatNoteItemDate_(next) };
+  });
+}
+
+function undoCompleteNoteItem_(name, text, oldThis, oldNext) {
+  return withGroupLock_(() => {
+    const sheet = getNoteItemSheet_();
+    const s = readNoteItemRows_(sheet)[noteItemKey_(name, text)];
+    if (!s) throw new Error('找不到這個事項的紀錄，可能已被刪除');
+    sheet.getRange(s.r, NOTE_ITEM_COL.THIS).setValue(deserializeCell_(oldThis));
+    sheet.getRange(s.r, NOTE_ITEM_COL.NEXT).setValue(deserializeCell_(oldNext));
+    const props = PropertiesService.getDocumentProperties();
+    const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    if (props.getProperty(PRAYER_PROGRESS_DATE_KEY_) === today) {
+      const count = parseInt(props.getProperty(PRAYER_PROGRESS_COUNT_KEY_) || '0', 10);
+      props.setProperty(PRAYER_PROGRESS_COUNT_KEY_, String(Math.max(0, count - 1)));
+    }
+    return { success: true };
+  });
+}
+
+// 改事項週期；value 空白＝改回沿用此人週期。回傳舊值（空白＝原本沿用）給復原用
+function setNoteItemCycle_(name, text, value) {
+  const key = (value || '').toString().trim().toUpperCase();
+  const cycle = CYCLE_MAP[key] || noteItemNorm_(value);
+  return withGroupLock_(() => {
+    requireNoteItem_(name, text);
+    const sheet = getNoteItemSheet_();
+    const s = ensureNoteItemRow_(sheet, name, text);
+    sheet.getRange(s.r, NOTE_ITEM_COL.CYCLE).setValue(cycle);
+    return { success: true, oldValue: s.cycle };
+  });
+}
+
+// 把主表裡這個人備註中等於 text 的那一行換成 newLines（空陣列＝刪掉那一行）。
+// 同名有好幾列時，每一列都改。回傳 { index（這一行在合併後清單裡的位置）, changedRows }
+function rewriteNoteLine_(name, text, newLines) {
+  const sheet = getSheet_();
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) throw new Error('找不到「' + name + '」');
+  const want = noteItemNorm_(text);
+  const names = sheet.getRange(2, COL.NAME, lastRow - 1, 1).getValues();
+  const notes = sheet.getRange(2, COL.NOTE, lastRow - 1, 1).getValues();
+  let changedRows = 0;
+  for (let i = 0; i < names.length; i++) {
+    if (noteItemNorm_(names[i][0]) !== name) continue;
+    const lines = String(notes[i][0] || '').split(/\r?\n/);
+    const out = [];
+    let hit = false;
+    lines.forEach(line => {
+      if (noteItemNorm_(line) === want) {
+        if (!hit) newLines.forEach(n => out.push(n));
+        hit = true;
+      } else {
+        out.push(line);
+      }
+    });
+    if (!hit) continue;
+    sheet.getRange(i + 2, COL.NOTE).setValue(out.join('\n'));
+    changedRows++;
+  }
+  if (!changedRows) throw new Error('「' + name.slice(0, 20) + '」的備註裡已經沒有「' + want.slice(0, 30) + '」，可能剛被改過，請重新整理');
+  return changedRows;
+}
+
+// 事項卡片改文字：改備註裡那一行，紀錄列跟著改名（日期、週期保留）
+function renameNoteItem_(name, oldText, newText) {
+  name = noteItemNorm_(name);
+  oldText = noteItemNorm_(oldText);
+  newText = noteItemNorm_(newText);
+  if (!newText) throw new Error('事項不能是空白（要刪掉請按刪除）');
+  if (newText === oldText) return { success: true, oldValue: oldText };
+  return withGroupLock_(() => {
+    const p = requireNoteItem_(name, oldText);
+    if (p.lines.indexOf(newText) !== -1) throw new Error('「' + name.slice(0, 20) + '」的備註裡已經有「' + newText.slice(0, 30) + '」');
+    rewriteNoteLine_(name, oldText, [newText]);
+    const sheet = getNoteItemSheet_();
+    const rows = readNoteItemRows_(sheet);
+    const s = rows[noteItemKey_(name, oldText)];
+    if (s && !rows[noteItemKey_(name, newText)]) sheet.getRange(s.r, NOTE_ITEM_COL.TEXT).setValue(newText);
+    return { success: true, oldValue: oldText };
+  });
+}
+
+// 事項卡片刪除：從備註拿掉那一行、刪掉紀錄列。回傳復原需要的資料
+function deleteNoteItem_(name, text) {
+  name = noteItemNorm_(name);
+  text = noteItemNorm_(text);
+  return withGroupLock_(() => {
+    const p = requireNoteItem_(name, text);
+    const index = p.lines.indexOf(text);
+    rewriteNoteLine_(name, text, []);
+    const sheet = getNoteItemSheet_();
+    const s = readNoteItemRows_(sheet)[noteItemKey_(name, text)];
+    let state = '';
+    if (s) {
+      state = JSON.stringify([s.cycle, serializeCell_(s.thisVal), serializeCell_(s.nextVal)]);
+      sheet.deleteRow(s.r);
+    }
+    return { success: true, index: index, state: state };
+  });
+}
+
+// 復原刪除：把這一行插回這個人（第一列）備註原本的位置，紀錄列加回來
+function restoreNoteItem_(name, text, index, stateJson) {
+  name = noteItemNorm_(name);
+  text = noteItemNorm_(text);
+  return withGroupLock_(() => {
+    const p = readNotePersons_().persons[name];
+    if (!p) throw new Error('找不到「' + name.slice(0, 30) + '」，可能已被刪除或改名');
+    if (p.lines.indexOf(text) === -1) {
+      const cell = getSheet_().getRange(p.row, COL.NOTE);
+      const lines = String(cell.getValue() || '').split(/\r?\n/);
+      if (lines.length === 1 && !noteItemNorm_(lines[0])) lines.length = 0;
+      // index 是合併後（去空白行）清單的位置，換算回這一列實際的行
+      let pos = lines.length;
+      let count = 0;
+      const want = parseInt(index, 10);
+      if (!isNaN(want)) {
+        for (let i = 0; i < lines.length; i++) {
+          if (count === want) { pos = i; break; }
+          if (noteItemNorm_(lines[i])) count++;
+        }
+      }
+      lines.splice(pos, 0, text);
+      cell.setValue(lines.join('\n'));
+    }
+    if (stateJson) {
+      const st = JSON.parse(stateJson);
+      const sheet = getNoteItemSheet_();
+      if (!readNoteItemRows_(sheet)[noteItemKey_(name, text)]) {
+        sheet.appendRow([name, text, st[0] || '', deserializeCell_(st[1]), deserializeCell_(st[2])]);
+      }
+    }
+    return { success: true };
+  });
+}
+
+// 改姓名時（updateNameByRow_）紀錄列一起改，不然事項的日期會掉
+function renameNoteItemPerson_(oldName, newName) {
+  oldName = noteItemNorm_(oldName);
+  newName = noteItemNorm_(newName);
+  if (!oldName || !newName || oldName === newName) return 0;
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(NOTE_ITEM_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return 0;
+  let n = 0;
+  const names = sheet.getRange(2, NOTE_ITEM_COL.NAME, sheet.getLastRow() - 1, 1).getValues();
+  names.forEach((v, i) => {
+    if (noteItemNorm_(v[0]) !== oldName) return;
+    sheet.getRange(i + 2, NOTE_ITEM_COL.NAME).setValue(newName);
+    n++;
+  });
+  return n;
+}
+
+// handleGroupApi_ 不認得的 action 交給這裡，不是的話回 undefined
+function handleNoteItemApi_(e, action) {
+  const p = e.parameter;
+  switch (action) {
+    case 'getNoteItems': return getNoteItems_();
+    case 'completeNoteItem': return completeNoteItem_(p.name, p.text);
+    case 'undoCompleteNoteItem': return undoCompleteNoteItem_(p.name, p.text, p.oldThis, p.oldNext);
+    case 'setNoteItemCycle': return setNoteItemCycle_(p.name, p.text, p.value);
+    case 'renameNoteItem': return renameNoteItem_(p.name, p.text, p.value);
+    case 'deleteNoteItem': return deleteNoteItem_(p.name, p.text);
+    case 'restoreNoteItem': return restoreNoteItem_(p.name, p.text, p.index, p.state);
+    default: return undefined;
+  }
+}

@@ -774,7 +774,9 @@ function updateNameByRow_(row, value) {
       });
     });
   }
-  return { success: true, row: row, oldValue: oldValue, groupRenamed: groupRenamed };
+  // 「代禱事項」分頁也是用姓名對應（代禱事項.js）
+  const noteItemsRenamed = oldNorm && oldNorm !== newName ? withGroupLock_(() => renameNoteItemPerson_(oldNorm, newName)) : 0;
+  return { success: true, row: row, oldValue: oldValue, groupRenamed: groupRenamed, noteItemsRenamed: noteItemsRenamed };
 }
 
 // ========== 代禱卡片：Google Sheet 內操作版本（選用） ==========
