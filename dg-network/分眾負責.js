@@ -237,6 +237,6 @@ function handleGroupApi_(e, action) {
     case 'reassignPerson': return reassignPerson_(p.name, p.who, p.oldThis, p.oldNext);
     case 'completeForAssignee': return completeForAssignee_(p.name, p.who);
     case 'undoCompleteForAssignee': return undoCompleteForAssignee_(p.name, p.who, p.oldThis, p.oldNext);
-    default: return undefined;
+    default: return handleNoteItemApi_(e, action); // 代禱事項（代禱事項.js）
   }
 }

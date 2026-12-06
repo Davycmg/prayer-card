@@ -80,6 +80,7 @@
   .source-badge.multi { background: var(--clay); }
   .source-badge.task { background: #a65b8a; }
   .source-badge.bible { background: #7a6a3a; }
+  .source-badge.noteitem { background: #5f8f3e; }
   .dup-warning {
     display: inline-block;
     margin-left: 6px;
@@ -313,6 +314,7 @@
   <button type="button" data-source="all" class="active">全部</button>
   <button type="button" data-source="habit">🔁 習慣</button>
   <button type="button" data-source="network">🌐 網絡</button>
+  <button type="button" data-source="noteitem">🌿 事項</button>
   <button type="button" data-source="multi">🙏 多方</button>
   <button type="button" data-source="task">📋 待辦</button>
   <button type="button" data-source="line">💬 LINE</button>
@@ -611,6 +613,7 @@ const SOURCE_CONFIG = {
     text: {
       editable: true, noAi: true, required: true,
       save: (item, value, prevText) => apiCallWithRetry(NETWORK_API_URL, { action: 'updateNameByRow', row: item.row, value, expect: prevText })
+        .then(d => { renameNoteItemsPerson(prevText, value); return d; })
     },
     cycle: {
       show: true, options: NETWORK_CYCLE_OPTIONS,
@@ -619,13 +622,37 @@ const SOURCE_CONFIG = {
     tag: { show: false },
     note: {
       editable: true,
-      save: (item, value) => apiCallWithRetry(NETWORK_API_URL, { action: 'updateNoteByRow', row: item.row, value, expect: item.text })
+      save: (item, value, prevNote) => apiCallWithRetry(NETWORK_API_URL, { action: 'updateNoteByRow', row: item.row, value, expect: item.text })
+        .then(d => { syncNoteItemsFromNote(item, value, prevNote); return d; })
     },
     complete: (item) => apiCallWithRetry(NETWORK_API_URL, { action: 'completeByRow', row: item.row, expect: item.text }),
     delete: {
       show: true,
       confirmText: '⚠️ 這會直接從試算表刪掉這一列（可以到「📜 操作歷程」按復原加回來），確定要刪除嗎？',
       run: (item) => apiCallWithRetry(NETWORK_API_URL, { action: 'deleteByRow', row: item.row, expect: item.text })
+    }
+  },
+  // 🌿 事項（2026-12-06）：網絡禱告的備註依換行拆成一張一張卡片（dg-network 代禱事項.js）。
+  // 備註是事項文字的唯一來源：改事項文字／刪除＝改備註裡那一行；週期、日期存在「代禱事項」分頁，各自完成。
+  // 用姓名＋事項文字對應（不用列號），所以不走列號排隊；寫入動作改成同一條佇列依序送、不重試（見 apiCallWithRetry）。
+  noteitem: {
+    label: '🌿 網絡事項', badgeClass: 'noteitem',
+    text: {
+      editable: true, noAi: true, required: true,
+      save: (item, value, prevText) => apiCallWithRetry(NETWORK_API_URL, { action: 'renameNoteItem', name: item.name, text: prevText, value, _label: item.name + '：' + prevText })
+        .then(d => { rewriteNetworkNoteLine(item.name, prevText, [value]); return d; })
+    },
+    cycle: {
+      show: true, options: NETWORK_CYCLE_OPTIONS,
+      save: (item, value) => apiCallWithRetry(NETWORK_API_URL, { action: 'setNoteItemCycle', name: item.name, text: item.text, value, _label: item.name + '：' + item.text })
+    },
+    tag: { show: false },
+    note: { editable: false },
+    complete: (item) => apiCallWithRetry(NETWORK_API_URL, { action: 'completeNoteItem', name: item.name, text: item.text, _label: item.name + '：' + item.text }),
+    delete: {
+      show: true,
+      run: (item) => apiCallWithRetry(NETWORK_API_URL, { action: 'deleteNoteItem', name: item.name, text: item.text, _label: item.name + '：' + item.text })
+        .then(d => { rewriteNetworkNoteLine(item.name, item.text, []); return d; })
     }
   },
   multi: {
@@ -677,6 +704,60 @@ const SOURCE_CONFIG = {
     delete: { show: false }
   }
 };
+
+// ===== 🌿 事項跟網絡備註聯動（2026-12-06）=====
+// 後端已經改好了，這裡只同步本地清單，不用重新載入：
+// 網絡卡片改備註 → 這個人的事項卡片跟著增減；事項卡片改文字／刪除 → 網絡卡片的備註跟著改；改姓名 → 事項的姓名跟著改。
+function noteItemNorm(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
+function splitNoteLines(note) {
+  const out = [];
+  String(note || '').split(/\r?\n/).forEach(line => { const t = noteItemNorm(line); if (t && out.indexOf(t) === -1) out.push(t); });
+  return out;
+}
+function makeNoteItem(name, text, cycle) {
+  return { source: 'noteitem', name, text, cycle: cycle || '', id: 'n:' + name + '|' + text };
+}
+// 網絡卡片備註存好後：拿掉備註裡已經沒有的事項、加上這次新打的行（這個人今天在清單上＝到期，新的行跟著到期）。
+// 只加「改之前沒有」的行：原本就有、今天已經完成的事項不會因為改了別行又跑回來
+function syncNoteItemsFromNote(personItem, note, prevNote) {
+  const name = noteItemNorm(personItem.text);
+  const lines = splitNoteLines(note);
+  const prevLines = new Set(splitNoteLines(prevNote));
+  const mine = allItems.filter(it => it.source === 'noteitem' && it.name === name);
+  mine.filter(it => lines.indexOf(it.text) === -1).forEach(it => {
+    allItems = allItems.filter(x => x !== it);
+    const idx = viewItems.indexOf(it);
+    if (idx !== -1) { viewItems.splice(idx, 1); if (idx < cachePos) cachePos--; }
+  });
+  const have = new Set(mine.map(it => it.text));
+  lines.filter(t => !have.has(t) && !prevLines.has(t)).forEach(t => {
+    const it = makeNoteItem(name, t, personItem.cycle);
+    allItems.push(it);
+    if (activeSources.has('noteitem')) viewItems.push(it);
+  });
+  updateBreakdown();
+  if (viewItems.length) el.progress.textContent = `第 ${cachePos + 1} 項 / 共 ${viewItems.length} 項`;
+}
+// 事項卡片改文字／刪除後：網絡卡片（本地）的備註把那一行換掉／拿掉
+function rewriteNetworkNoteLine(name, oldText, newLines) {
+  const want = noteItemNorm(oldText);
+  allItems.concat(recentlyRemovedItems).forEach(it => {
+    if (it.source !== 'network' || noteItemNorm(it.text) !== noteItemNorm(name)) return;
+    const out = [];
+    let hit = false;
+    String(it.note || '').split(/\r?\n/).forEach(line => {
+      if (noteItemNorm(line) === want) { if (!hit) newLines.forEach(n => out.push(noteItemNorm(n))); hit = true; }
+      else out.push(line);
+    });
+    if (hit) it.note = out.join('\n');
+  });
+}
+function renameNoteItemsPerson(oldName, newName) {
+  oldName = noteItemNorm(oldName);
+  newName = noteItemNorm(newName);
+  if (!oldName || !newName || oldName === newName) return;
+  allItems.forEach(it => { if (it.source === 'noteitem' && it.name === oldName) it.name = newName; });
+}
 
 // ===== 📖 經文：讀經進度（2026-12-04）=====
 // 沒讀完的留到隔天（2026-12-04）：進度存在 localStorage allHtml_bibleProgress
@@ -791,7 +872,7 @@ let cachePos = 0;
 // 之後再點其他項才是加進去／再點已選的是拿掉（2026-11-11）。
 // 'line' 不是獨立來源：是「待辦」（Google Tasks）裡由 linelog（LINE通知記錄.gs）建立的任務，
 // 標題格式「1 名字：訊息」（LINELOG_PREFIX + who + LINELOG_SEP），篩選時從「待辦」分出來（filterKeyOf）。
-const ALL_SOURCES = ['habit', 'network', 'multi', 'task', 'line', 'bible'];
+const ALL_SOURCES = ['habit', 'network', 'noteitem', 'multi', 'task', 'line', 'bible'];
 function isLinelogTask(item) {
   return item.source === 'task' && /^1 [^：]+：/.test(String(item.text || ''));
 }
@@ -807,6 +888,8 @@ function loadActiveSources() {
       const valid = saved.filter(s => ALL_SOURCES.includes(s));
       // 2026-12-04 新增「📖 經文」之前存的「全部」（舊的 5 個來源都選）＝現在的全部
       if (!saved.includes('bible') && ['habit', 'network', 'multi', 'task', 'line'].every(s => valid.includes(s))) valid.push('bible');
+      // 2026-12-06 新增「🌿 事項」之前存的「全部」＝現在的全部
+      if (!saved.includes('noteitem') && ['habit', 'network', 'multi', 'task', 'line', 'bible'].every(s => valid.includes(s))) valid.push('noteitem');
       if (valid.length) return new Set(valid);
     }
   } catch (e) {}
@@ -986,7 +1069,9 @@ async function apiCallWithRetry(baseUrl, params) {
   const logId = isWriteAction(params.action) ? opLogAdd(baseUrl, params, label) : null;
   const promise = isRowMutation(baseUrl, params)
     ? rowMutation(baseUrl, params, logId)
-    : (opLogUpdate(logId, { state: 'sent' }), apiCallRetrying(baseUrl, params));
+    : NOTEITEM_ACTIONS.has(params.action)
+      ? noteItemMutation(baseUrl, params, logId)
+      : (opLogUpdate(logId, { state: 'sent' }), NO_RETRY_ACTIONS.has(params.action) ? apiCall(baseUrl, Object.assign({}, params), 45000) : apiCallRetrying(baseUrl, params));
   if (logId) {
     promise.then(
       (data) => opLogUpdate(logId, { state: 'ok', result: pickUndoInfo(data) }),
@@ -1016,14 +1101,16 @@ const OPLOG_ACTION_LABELS = {
   setDateToNearestWeekday: '改到平日', setDateToNearestWeekend: '改到週末',
   exportCalendarEventToPrayerSheet: '匯出到表單回覆1', addItem: '新增到表單回覆1',
   undoCompleteByRow: '復原完成', undoDeleteByRow: '復原刪除', uncompleteTaskItem: '復原完成', restoreRow: '復原刪除',
-  addNetworkItem: '加入禱告網絡', addHighlightCandidate: '進入 Highlight 候選區'
+  addNetworkItem: '加入禱告網絡', addHighlightCandidate: '進入 Highlight 候選區',
+  completeNoteItem: '完成事項', setNoteItemCycle: '改事項週期', renameNoteItem: '改事項', deleteNoteItem: '刪除事項',
+  undoCompleteNoteItem: '復原完成事項', restoreNoteItem: '復原刪除事項'
 };
 
 // 伺服器回傳裡「復原」需要的資料：完成前的日期、垃圾桶列號、改之前的值、任務所在清單
 function pickUndoInfo(data) {
   if (!data || typeof data !== 'object') return undefined;
   const info = {};
-  ['row', 'newDate', 'oldDate', 'trashRow', 'oldValue', 'listId', 'exported', 'oldThis', 'oldNext', 'rowValues'].forEach(k => {
+  ['row', 'newDate', 'oldDate', 'trashRow', 'oldValue', 'listId', 'exported', 'oldThis', 'oldNext', 'rowValues', 'index', 'state'].forEach(k => {
     if (data[k] !== undefined) info[k] = data[k];
   });
   return Object.keys(info).length ? info : undefined;
@@ -1050,6 +1137,18 @@ function opLogUndoRequest(entry) {
       case 'updateNameByRow':
         if (!r.oldValue) return null;
         return { action: 'updateNameByRow', row: r.row, expect: p.value, value: r.oldValue };
+      // 🌿 事項（2026-12-06）
+      case 'completeNoteItem':
+        if (r.oldNext === undefined) return null;
+        return { action: 'undoCompleteNoteItem', name: p.name, text: p.text, oldThis: r.oldThis, oldNext: r.oldNext };
+      case 'setNoteItemCycle':
+        if (r.oldValue === undefined) return null;
+        return { action: 'setNoteItemCycle', name: p.name, text: p.text, value: r.oldValue };
+      case 'renameNoteItem':
+        return { action: 'renameNoteItem', name: p.name, text: p.value, value: p.text };
+      case 'deleteNoteItem':
+        if (r.index === undefined) return null;
+        return { action: 'restoreNoteItem', name: p.name, text: p.text, index: r.index, state: r.state || '' };
       default:
         return null;
     }
@@ -1095,7 +1194,7 @@ function undoOpLogEntry(entry, btn) {
     })
     .finally(renderOpLog);
 }
-const OPLOG_SOURCE_LABELS = { habit: '習慣', network: '網絡', multi: '多方', task: '待辦' };
+const OPLOG_SOURCE_LABELS = { habit: '習慣', network: '網絡', noteitem: '事項', multi: '多方', task: '待辦' };
 
 function isWriteAction(action) {
   return Object.prototype.hasOwnProperty.call(OPLOG_ACTION_LABELS, action);
@@ -1125,6 +1224,7 @@ saveOpLog();
 // 呼叫當下從本地清單找出是哪一項（任務／行程用 id，列號類用 row；要在 rowMutation 校正列號之前找）
 function findItemForParams(baseUrl, params) {
   return allItems.concat(recentlyRemovedItems).find(it => {
+    if (NOTEITEM_ACTIONS.has(params.action)) return it.source === 'noteitem' && it.name === params.name && it.text === params.text;
     if (params.taskId) return it.source === 'task' && it.id === params.taskId;
     if (params.eventId) return it.source === 'habit' && it.id === params.eventId;
     if (params.row !== undefined) {
@@ -1142,7 +1242,7 @@ function opLogAdd(baseUrl, params, label) {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     t: Date.now(),
     action: params.action,
-    source: item ? item.source : (params.taskId ? 'task' : params.eventId ? 'habit' : baseUrl === NETWORK_API_URL ? 'network' : 'multi'),
+    source: item ? item.source : NOTEITEM_ACTIONS.has(params.action) ? 'noteitem' : (params.taskId ? 'task' : params.eventId ? 'habit' : baseUrl === NETWORK_API_URL ? 'network' : 'multi'),
     text: label || params.expect || (item && item.text) || params.text || (isUpdate ? '' : params.value) || '',
     value: isUpdate ? String(params.value || '') : '',
     state: 'queued',
@@ -1404,6 +1504,20 @@ const ROW_MUTATION_ACTIONS = new Set([
 // 刪除、完成不能重試：請求逾時不代表伺服器沒做，重試可能刪到下一列／把日期推進兩次
 const NO_RETRY_ACTIONS = new Set(['deleteByRow', 'completeByRow', 'copyTextToTasks']); // copyTextToTasks：重試可能建出重複任務
 const mutationQueues = {};
+// 🌿 事項的寫入：用姓名＋事項文字對應，依序送（例如先改文字再完成，要等改名生效）、不重試
+// （逾時不代表伺服器沒做，重試完成會把日期推兩次；改文字／刪除重試會因為那一行已經改掉而報錯）
+const NOTEITEM_ACTIONS = new Set(['getNoteItems', 'completeNoteItem', 'undoCompleteNoteItem', 'setNoteItemCycle', 'renameNoteItem', 'deleteNoteItem', 'restoreNoteItem']);
+let noteItemQueue = Promise.resolve();
+function noteItemMutation(baseUrl, params, logId) {
+  if (params.action === 'getNoteItems') return apiCallRetrying(baseUrl, params);
+  const run = noteItemQueue.then(async () => {
+    if (pageUnloading) await new Promise(resolve => afterPageRestore.push(resolve));
+    opLogUpdate(logId, { state: 'sent' });
+    return apiCall(baseUrl, Object.assign({}, params), 45000);
+  });
+  noteItemQueue = run.catch(() => {});
+  return run;
+}
 let mutationEpoch = 0; // 有刪除失敗就遞增，後面排隊中（列號假設已經位移）的請求全部作廢，避免對錯列
 
 function isRowMutation(baseUrl, params) {
@@ -1530,6 +1644,10 @@ function loadAll() {
   loadSource(generation, 'habit', '習慣', apiCallWithRetry(MULTI_API_URL, { action: 'getTodayCalendarEvents', withExtra: 'true' }));
   // 網絡禱告後端回傳的是 {name, cycle, note}，沒有 text 欄位，這裡補上 text = name 才能跟其他來源共用同一套卡片渲染邏輯
   loadSource(generation, 'network', '網絡', apiCallWithRetry(NETWORK_API_URL, { action: 'getAllItems' }), (item) => { item.text = item.name || ''; });
+  // 🌿 事項：row 是這個人的列號，事項本身用姓名＋文字對應，搬到 personRow，免得被當成列號類項目
+  loadSource(generation, 'noteitem', '事項', apiCallWithRetry(NETWORK_API_URL, { action: 'getNoteItems' }), (item) => {
+    item.personRow = item.row; delete item.row; item.id = 'n:' + item.name + '|' + item.text;
+  });
   loadSource(generation, 'multi', '多方', apiCallWithRetry(MULTI_API_URL, { action: 'getInitData' }));
   loadSource(generation, 'task', '待辦', apiCallWithRetry(MULTI_API_URL, { action: 'getTodayTasksList' }));
   loadSource(generation, 'bible', '經文', loadBibleToday());
@@ -1697,14 +1815,14 @@ el.randomOrderToggle.addEventListener('change', () => {
 });
 
 function updateBreakdown() {
-  const counts = { habit: 0, network: 0, multi: 0, task: 0, line: 0, bible: 0 };
+  const counts = { habit: 0, network: 0, noteitem: 0, multi: 0, task: 0, line: 0, bible: 0 };
   const workHours = isWorkHoursNow();
   allItems.forEach(it => { if (!isHiddenHTaskNow(it, workHours)) counts[filterKeyOf(it)]++; });
   const failedSet = new Set(lastFailedSources.map(f => f.source));
   const countLabel = (source, icon) => failedSet.has(source === 'line' ? 'task' : source) ? `${icon}⚠️載入失敗` : `${icon}${counts[source]}`;
 
   el.progressBreakdown.textContent =
-    [countLabel('habit', '🔁'), countLabel('network', '🌐'), countLabel('multi', '🙏'), countLabel('task', '📋'), countLabel('line', '💬'), countLabel('bible', '📖')].join(' ');
+    [countLabel('habit', '🔁'), countLabel('network', '🌐'), countLabel('noteitem', '🌿'), countLabel('multi', '🙏'), countLabel('task', '📋'), countLabel('line', '💬'), countLabel('bible', '📖')].join(' ');
 
   if (lastFailedSources.length) {
     el.progressBreakdown.title = '點一下重新整理失敗的來源';
@@ -1796,7 +1914,7 @@ function renderFromView(pos) {
   scheduleZephyrPrefetch();
 
   el.progress.textContent = `第 ${cachePos + 1} 項 / 共 ${viewItems.length} 項`;
-  el.sourceBadge.textContent = config.label;
+  el.sourceBadge.textContent = item.source === 'noteitem' ? '🌿 為「' + item.name + '」的事項禱告' : config.label;
   el.sourceBadge.className = 'source-badge ' + config.badgeClass;
   renderHabitWhen(item);
 
@@ -1866,7 +1984,7 @@ function renderFromView(pos) {
   el.addToNetworkBtn.style.display = isTask ? '' : 'none';
   [el.copyToTasksBtn, el.setWeekdayBtn, el.setWeekendBtn].forEach(b => { b.style.display = isMulti ? '' : 'none'; });
   // 2026-11-29 網絡禱告也有「禱告更多／更少」（語音指令「更多」「更少」也才有作用）
-  el.prayMoreLessRow.style.display = (isMulti || item.source === 'network') ? 'flex' : 'none';
+  el.prayMoreLessRow.style.display = (isMulti || item.source === 'network' || item.source === 'noteitem') ? 'flex' : 'none';
 
   // 匯出到表單回覆1：只有「習慣」「網絡」這兩個來源本來就不是表單回覆1，才需要這個「搬過去」的按鈕
   // （多方禱告本身就是表單回覆1，待辦是即時抓 Google Tasks，都不適用）
@@ -2735,10 +2853,10 @@ el.prayMoreBtn.addEventListener('click', () => shiftCycleAndComplete(-1));
 el.prayLessBtn.addEventListener('click', () => shiftCycleAndComplete(1));
 function shiftCycleAndComplete(direction) {
   const item = currentItem();
-  if (!item || (item.source !== 'multi' && item.source !== 'network')) return;
+  if (!item || (item.source !== 'multi' && item.source !== 'network' && item.source !== 'noteitem')) return;
 
   // 多方禱告用 CYCLE_ORDER（表單回覆1 的週期值）；網絡禱告用 dg-network 的週期選項（由密到疏同一順序）
-  const order = item.source === 'network' ? NETWORK_CYCLE_OPTIONS : CYCLE_ORDER.map(code => CYCLE_MAP[code]);
+  const order = item.source !== 'multi' ? NETWORK_CYCLE_OPTIONS : CYCLE_ORDER.map(code => CYCLE_MAP[code]);
   const idx = order.indexOf(item.cycle);
   if (idx === -1) { showStatus('週期是空的（紅色），請先在上面選好週期才能用這個按鈕', true); return; }
   const newIdx = idx + direction;
@@ -2757,6 +2875,18 @@ function setCycleAndComplete(item, newCycle) {
   stopSpeakingIfNeeded();
   removeItemFromLists(item);
   showStatus('週期已調整為「' + newCycle + '」，已完成');
+
+  if (item.source === 'noteitem') {
+    const label = item.name + '：' + item.text;
+    apiCallWithRetry(NETWORK_API_URL, { action: 'setNoteItemCycle', name: item.name, text: item.text, value: newCycle, _label: label })
+      .then(() => { item.cycle = newCycle; return apiCallWithRetry(NETWORK_API_URL, { action: 'completeNoteItem', name: item.name, text: item.text, _label: label }); })
+      .catch(err => {
+        showStatus('同步失敗，請檢查網路：' + err.message, true);
+        allItems.push(item);
+        applyFilter();
+      });
+    return;
+  }
 
   apiCallWithRetry(apiUrl, { action: 'updateCycleByRow', row: row, value: newCycle, expect: item.text })
     .then(() => apiCallWithRetry(apiUrl, { action: 'completeByRow', row: row, expect: item.text }))
@@ -3275,7 +3405,7 @@ function noteSpoken(item) {
 function textOfItem(item) {
   if (!item) return '';
   if (item.source === 'bible') return bibleSpeakText(item);
-  return joinSpeak([speakableText(item.text), noteSpoken(item) ? speakableText(item.note) : '', speakableCycle(item.cycle)]);
+  return joinSpeak([item.source === 'noteitem' ? speakableText(item.name) : '', speakableText(item.text), noteSpoken(item) ? speakableText(item.note) : '', speakableCycle(item.cycle)]);
 }
 
 // 朗讀內容＝卡片文字＋備註（2026-11-12：網絡禱告等有備註的項目，備註也要一起唸）。
@@ -3283,7 +3413,7 @@ function textOfItem(item) {
 function speakTextOfCard() {
   const cur = currentItem();
   if (cur && cur.source === 'bible') return bibleSpeakText(cur);
-  const text = speakableText(el.itemText.value);
+  const text = (cur && cur.source === 'noteitem' ? speakableText(cur.name) + '。' : '') + speakableText(el.itemText.value);
   const note = el.noteText.style.display !== 'none' && noteSpoken(currentItem()) ? speakableText(el.noteText.value) : '';
   const cycle = el.cycleRow.style.display !== 'none' ? speakableCycle(el.cycleSelect.value) : '';
   return joinSpeak([text, note, cycle]);
@@ -3449,9 +3579,9 @@ const VOICE_COMMANDS = [
 
 function voiceSetCycle(code) {
   const item = currentItem();
-  if (!item || (item.source !== 'multi' && item.source !== 'network')) { showStatus('這一項不能改週期（只有多方禱告、網絡禱告可以）', true); return; }
+  if (!item || (item.source !== 'multi' && item.source !== 'network' && item.source !== 'noteitem')) { showStatus('這一項不能改週期（只有多方禱告、網絡禱告、事項可以）', true); return; }
   let newCycle = CYCLE_MAP[code];
-  if (item.source === 'network') {
+  if (item.source !== 'multi') {
     newCycle = newCycle.replace(/^[0-9A-Za-z]+/, '');
     if (NETWORK_CYCLE_OPTIONS.indexOf(newCycle) === -1) { showStatus('網絡禱告沒有「' + newCycle + '」這個週期', true); return; }
   }
