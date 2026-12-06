@@ -319,3 +319,11 @@ all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片�
 ## all.html「🌿 事項」：網絡備註拆成卡片（2026-12-06，`dg-network/代禱事項.js`）
 
 網絡禱告的備註（主表 D 欄）依**換行**拆成一張一張獨立卡片（篩選列「🌿 事項」，卡片標示「為「姓名」的事項禱告」，朗讀唸姓名＋事項＋週期）。**備註是事項文字的唯一來源**，所以雙向聯動：網絡卡片改備註 → 事項卡片跟著增減（只加這次新打的行，今天已完成的不會跑回來）；事項卡片改文字／刪除 → 直接改備註裡那一行（同名多列都改）；改姓名 → 事項紀錄一起改名。每個事項的週期與日期存在 dg-network 試算表新分頁「代禱事項」（第一次用自動建立；A 姓名、B 事項、C 週期（空白＝沿用此人週期）、D 本次、E 下次），用姓名＋事項文字對應。還沒紀錄的事項跟著這個人的下次代禱（主表 G 欄）出現；事項完成不動主表 F／G。備註刪掉的行紀錄會留著但不顯示。action：`getNoteItems`、`completeNoteItem`／`undoCompleteNoteItem`、`setNoteItemCycle`、`renameNoteItem`、`deleteNoteItem`／`restoreNoteItem`，都可在操作歷程復原。前端這些寫入走同一條佇列依序送、不重試（`noteItemMutation`）；支援禱告更多／更少與語音週期指令。後端靠 workflow 自動發布 dg-network。
+
+### 只有選定的人進 all.html，其他人用個人禱告頁（2026-12-06）
+
+使用者不要全部的人都整合進 all.html：**預設沒有人**的事項進 all.html，選定的人才進；名單存 dg-network 文件屬性 `NOTE_ITEM_SELECTED`（JSON 陣列，改姓名時跟著改）。all.html 打 `getNoteItems&scope=selected`。選的方式：all.html 網絡卡片「🌿 事項進 all.html」（點兩下加入／移出，`setNoteItemSelected`，進操作歷程可復原）、或個人頁的「進 all.html」勾選。網絡卡片和事項卡片都有「🔗 個人禱告頁」連結。
+
+個人禱告頁 `person.html`（GitHub Pages，`https://davycmg.github.io/prayer-card/person.html`）：
+- 不帶參數＝名單：有備註的每個人、事項數、今天到期幾項，勾選「進 all.html」（`getNoteItemPeople`）。
+- `?name=王銓興`＝這個人自己的系統：「🙏 今天」到期事項翻頁（隨機順序）、完成、改文字、改週期、刪除（點兩下）、朗讀（瀏覽器內建語音，每項唸 3 遍、唸完一輪停，不自動完成）；「📋 全部事項」列出全部含下次日期、可改文字／刪除；下方「＋ 新增」在備註最後加一行（`addNoteItem`）。資料跟 all.html「🌿 事項」同一份（`getNoteItems&name=&all=1`）。寫入依序送、不重試；沒有操作歷程。
