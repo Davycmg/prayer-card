@@ -365,6 +365,7 @@
   <div class="controls" id="prayMoreLessRow" style="display:none;">
     <button class="btn pray-less" id="prayLessBtn">🔻 禱告更少</button>
     <button class="btn pray-more" id="prayMoreBtn">🔺 禱告更多</button>
+    <button class="btn" id="speakFullBtn" style="display:none;">📖 完整</button>
   </div>
 
   <button class="copy-tasks-btn" id="exportToFormBtn" style="display:none;">📤 匯出到表單回覆1（並丟到原本的垃圾桶）</button>
@@ -1035,6 +1036,7 @@ const el = {
   prayMoreLessRow: document.getElementById('prayMoreLessRow'),
   prayMoreBtn: document.getElementById('prayMoreBtn'),
   prayLessBtn: document.getElementById('prayLessBtn'),
+  speakFullBtn: document.getElementById('speakFullBtn'),
   prevBtn: document.getElementById('prevBtn'),
   nextBtn: document.getElementById('nextBtn'),
   randomBtn: document.getElementById('randomBtn'),
@@ -2049,6 +2051,8 @@ function renderFromView(pos) {
   [el.copyToTasksBtn, el.setWeekdayBtn, el.setWeekendBtn].forEach(b => { b.style.display = isMulti ? '' : 'none'; });
   // 2026-11-29 網絡禱告也有「禱告更多／更少」（語音指令「更多」「更少」也才有作用）
   el.prayMoreLessRow.style.display = (isMulti || item.source === 'network' || item.source === 'noteitem') ? 'flex' : 'none';
+  // 2026-12-06「📖 完整」按鈕（同語音指令「完整」）：網絡卡片預設不唸備註才需要
+  el.speakFullBtn.style.display = item.source === 'network' ? '' : 'none';
 
   // 匯出到表單回覆1：只有「習慣」「網絡」這兩個來源本來就不是表單回覆1，才需要這個「搬過去」的按鈕
   // （多方禱告本身就是表單回覆1，待辦是即時抓 Google Tasks，都不適用）
@@ -3703,9 +3707,12 @@ function voiceSpeakFull() {
   if (!item) return;
   if (!String(item.note || '').trim()) { showStatus('這一項沒有備註'); return; }
   speakFullItem = item;
-  stopSpeakingIfNeeded(); // 打斷目前這遍，連禱會接著從這張重新唸（這次含備註）
   showStatus('完整朗讀（含備註）');
+  // 沒在朗讀（按鈕）就直接從這張開始朗讀
+  if (!autoPlayActive) { el.speakBtn.click(); return; }
+  stopSpeakingIfNeeded(); // 打斷目前這遍，連禱會接著從這張重新唸（這次含備註）
 }
+el.speakFullBtn.addEventListener('click', voiceSpeakFull);
 
 function voiceSetAnchiTag() {
   const item = currentItem();
