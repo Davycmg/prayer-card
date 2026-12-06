@@ -7,6 +7,7 @@
 // - 還沒有紀錄的事項：跟著這個人的「下次代禱」（主表 G 欄）出現，第一次完成／改週期才建這一列。
 // - 事項完成只改這個分頁，不動主表 F／G 欄（姓名卡片照舊自己完成）。
 // - 備註裡已經刪掉的行，這裡的紀錄會留著但不再顯示（之後同一行文字加回來會接續原本的日期）。
+// - 只有選定的人（NOTE_ITEM_SELECTED）的事項進 all.html；每個人都有自己的個人頁 person.html?name=姓名。
 
 const NOTE_ITEM_SHEET_NAME = '代禱事項';
 const NOTE_ITEM_COL = { NAME: 1, TEXT: 2, CYCLE: 3, THIS: 4, NEXT: 5 };
@@ -88,25 +89,100 @@ function formatNoteItemDate_(v) {
   return v instanceof Date && !isNaN(v.getTime()) ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy/MM/dd') : '';
 }
 
-// 今天要代禱的事項
-function getNoteItems_() {
+// ===== 哪些人的事項進 all.html（2026-12-06）=====
+// 預設沒有人：只有選定的人，事項卡片才出現在 all.html；其他人用自己的個人頁（person.html?name=姓名）禱告整理。
+// 名單存在文件屬性 NOTE_ITEM_SELECTED（JSON 陣列，正規化後的姓名）。
+const NOTE_ITEM_SELECTED_KEY_ = 'NOTE_ITEM_SELECTED';
+function getNoteItemSelected_() {
+  try {
+    const list = JSON.parse(PropertiesService.getDocumentProperties().getProperty(NOTE_ITEM_SELECTED_KEY_) || '[]');
+    return Array.isArray(list) ? list.map(noteItemNorm_).filter(Boolean) : [];
+  } catch (e) {
+    return [];
+  }
+}
+function saveNoteItemSelected_(list) {
+  PropertiesService.getDocumentProperties().setProperty(NOTE_ITEM_SELECTED_KEY_, JSON.stringify(list));
+}
+// on：'1'／'true' 加入，其他拿掉。回傳原本有沒有選（復原用）與最新名單
+function setNoteItemSelected_(name, on) {
+  name = noteItemNorm_(name);
+  if (!name) throw new Error('姓名不能空白');
+  const want = on === true || on === '1' || on === 'true';
+  return withGroupLock_(() => {
+    const list = getNoteItemSelected_();
+    const was = list.indexOf(name) !== -1;
+    if (want && !was) list.push(name);
+    if (!want && was) list.splice(list.indexOf(name), 1);
+    saveNoteItemSelected_(list);
+    return { success: true, name: name, selected: want, oldValue: was ? '1' : '0', list: list };
+  });
+}
+
+// 所有人（管理頁用）：姓名、事項數、今天到期幾項、有沒有選進 all.html
+function getNoteItemPeople_() {
   const data = readNotePersons_();
   const state = readNoteItemRows_(getNoteItemSheet_());
+  const selected = getNoteItemSelected_();
+  const people = data.order.map(name => {
+    const p = data.persons[name];
+    let due = 0;
+    p.lines.forEach(text => { if (noteItemIsDue_(p, state[noteItemKey_(name, text)])) due++; });
+    return { name: name, total: p.lines.length, due: due, cycle: p.cycle, selected: selected.indexOf(name) !== -1 };
+  });
+  return { people: people, selected: selected };
+}
+
+function noteItemIsDue_(p, s) {
+  const nextVal = s && s.nextVal !== '' && s.nextVal !== null ? s.nextVal : p.nextVal;
+  return isDueToday_(nextVal);
+}
+
+// 今天要代禱的事項。
+// scope='selected'（all.html）：只回選定的人；name＝某一個人（個人頁），all='1' 時連沒到期的也回（附 due、nextDate）。
+// 都沒帶：全部的人（相容舊版前端）
+function getNoteItems_(scope, onlyName, includeAll) {
+  const data = readNotePersons_();
+  const state = readNoteItemRows_(getNoteItemSheet_());
+  const selected = getNoteItemSelected_();
+  onlyName = noteItemNorm_(onlyName);
+  if (onlyName && !data.persons[onlyName]) throw new Error('找不到「' + onlyName.slice(0, 30) + '」，可能已被刪除或改名');
+  const showAll = includeAll === true || includeAll === '1' || includeAll === 'true';
   const items = [];
   data.order.forEach(name => {
+    if (onlyName && name !== onlyName) return;
+    if (!onlyName && scope === 'selected' && selected.indexOf(name) === -1) return;
     const p = data.persons[name];
     p.lines.forEach(text => {
       const s = state[noteItemKey_(name, text)];
       const nextVal = s && s.nextVal !== '' && s.nextVal !== null ? s.nextVal : p.nextVal;
-      if (!isDueToday_(nextVal)) return;
+      const due = isDueToday_(nextVal);
+      if (!due && !showAll) return;
       items.push({
         name: name, text: text, row: p.row,
         cycle: (s && s.cycle) || p.cycle, ownCycle: !!(s && s.cycle), personCycle: p.cycle,
-        lastDate: s ? formatNoteItemDate_(s.thisVal) : ''
+        lastDate: s ? formatNoteItemDate_(s.thisVal) : '',
+        due: due, nextDate: formatNoteItemDate_(nextVal)
       });
     });
   });
-  return { items: items, total: items.length };
+  return { items: items, total: items.length, selected: selected };
+}
+
+// 個人頁「新增事項」：在這個人（第一列）備註最後加一行。已經有同樣的行就不重複加
+function addNoteItem_(name, text) {
+  name = noteItemNorm_(name);
+  text = noteItemNorm_(text);
+  if (!name || !text) throw new Error('姓名和事項都要有');
+  return withGroupLock_(() => {
+    const p = readNotePersons_().persons[name];
+    if (!p) throw new Error('找不到「' + name.slice(0, 30) + '」，可能已被刪除或改名');
+    if (p.lines.indexOf(text) !== -1) return { success: true, existed: true };
+    const cell = getSheet_().getRange(p.row, COL.NOTE);
+    const old = String(cell.getValue() || '');
+    cell.setValue(old.replace(/\s+$/, '') ? old.replace(/\s+$/, '') + '\n' + text : text);
+    return { success: true, existed: false };
+  });
 }
 
 // 確認這個人的備註裡真的有這一行（避免對已經改掉的事項操作）
@@ -294,9 +370,13 @@ function renameNoteItemPerson_(oldName, newName) {
   newName = noteItemNorm_(newName);
   if (!oldName || !newName || oldName === newName) return 0;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName(NOTE_ITEM_SHEET_NAME);
-  if (!sheet || sheet.getLastRow() < 2) return 0;
+  const sheet = ss.getSheetByName(NOTE_ITEM_SHEET_NAME) || getNoteItemSheet_();
   let n = 0;
+  const selected = getNoteItemSelected_();
+  if (selected.indexOf(oldName) !== -1) {
+    selected[selected.indexOf(oldName)] = newName;
+    saveNoteItemSelected_(selected.filter((x, i) => selected.indexOf(x) === i));
+  }
   const names = sheet.getRange(2, NOTE_ITEM_COL.NAME, sheet.getLastRow() - 1, 1).getValues();
   names.forEach((v, i) => {
     if (noteItemNorm_(v[0]) !== oldName) return;
@@ -310,7 +390,10 @@ function renameNoteItemPerson_(oldName, newName) {
 function handleNoteItemApi_(e, action) {
   const p = e.parameter;
   switch (action) {
-    case 'getNoteItems': return getNoteItems_();
+    case 'getNoteItems': return getNoteItems_(p.scope, p.name, p.all);
+    case 'getNoteItemPeople': return getNoteItemPeople_();
+    case 'setNoteItemSelected': return setNoteItemSelected_(p.name, p.on);
+    case 'addNoteItem': return addNoteItem_(p.name, p.text);
     case 'completeNoteItem': return completeNoteItem_(p.name, p.text);
     case 'undoCompleteNoteItem': return undoCompleteNoteItem_(p.name, p.text, p.oldThis, p.oldNext);
     case 'setNoteItemCycle': return setNoteItemCycle_(p.name, p.text, p.value);

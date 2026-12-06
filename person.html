@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🌿 個人禱告頁</title>
+<style>
+  :root { --bg: #f3f1ec; --card: #fff; --ink: #2b2b2b; --muted: #7a7468; --green: #5f8f3e; --line: #ddd6c8; --danger: #c0392b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, "Noto Sans TC", "PingFang TC", sans-serif; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 26px; text-align: center; margin: 8px 0 4px; }
+  .sub { text-align: center; color: var(--muted); margin-bottom: 14px; }
+  .tabs { display: flex; gap: 8px; justify-content: center; margin-bottom: 12px; }
+  .tabs button, .btn { border: 1.5px solid var(--ink); background: #fff; border-radius: 999px; padding: 8px 16px; font-size: 16px; cursor: pointer; }
+  .tabs button.active { background: #3d4a5c; color: #fff; border-color: #3d4a5c; }
+  .card { background: var(--card); border-radius: 22px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+  .badge { display: inline-block; background: var(--green); color: #fff; border-radius: 999px; padding: 4px 14px; font-weight: bold; }
+  textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px; font-size: 22px; line-height: 1.5; font-family: inherit; resize: vertical; margin: 12px 0; }
+  select, input[type=text] { width: 100%; font-size: 18px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: #eef0f3; }
+  label.small { color: var(--muted); font-size: 14px; display: block; margin: 8px 0 4px; }
+  .row { display: flex; gap: 10px; margin-top: 12px; }
+  .row > * { flex: 1; }
+  .big { border: none; border-radius: 16px; padding: 14px; font-size: 20px; font-weight: bold; cursor: pointer; }
+  .complete { background: var(--green); color: #fff; }
+  .nav { background: #e5dccb; }
+  .speak { background: #3d4a5c; color: #fff; }
+  .del { background: #fff; border: 1.5px solid var(--danger); color: var(--danger); }
+  .del.armed { background: var(--danger); color: #fff; }
+  .meta { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .status { min-height: 22px; text-align: center; margin: 10px 0; color: var(--muted); }
+  .status.err { color: var(--danger); }
+  .list-item { background: #fff; border-radius: 14px; padding: 12px 14px; margin-bottom: 8px; display: flex; gap: 10px; align-items: center; }
+  .list-item .main { flex: 1; min-width: 0; }
+  .list-item .t { font-size: 18px; word-break: break-word; }
+  .list-item.due .t::before { content: '⏰ '; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 0; }
+  .person a { color: var(--ink); text-decoration: none; font-size: 19px; font-weight: bold; }
+  .switch { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); white-space: nowrap; }
+  .switch input { width: 20px; height: 20px; }
+  .add { display: flex; gap: 8px; margin-top: 16px; }
+  .add input { flex: 1; }
+  .add button { flex: 0 0 auto; }
+  .back { display: inline-block; margin-bottom: 8px; color: var(--muted); text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="app"></div>
+  <div class="status" id="status"></div>
+</div>
+<script>
+// 🌿 個人禱告頁（2026-12-06）：dg-network 網絡禱告的「備註」依換行拆成的事項（後端 dg-network 代禱事項.js）。
+//   person.html?name=王銓興 → 這個人自己的事項卡片（今天到期的翻頁禱告、全部事項清單、新增事項）
+//   person.html            → 名單：每個人的事項數，勾選誰的事項要進 all.html（沒勾的只在這裡禱告）
+// 跟 all.html「🌿 事項」用同一份資料：完成、改文字、改週期、刪除都是同一套 action，備註會跟著改。
+const API_URL = 'https://script.google.com/macros/s/AKfycbxVIblgOu-oH0viw2Poowfda4a_feDaySi0bU5IQzVC_IDbKIm0oOEDhoVaqfmQuBfe/exec';
+const CYCLES = ['每天','每兩天','每三天','每四天','每五天','每週','每兩週','每月','每兩個月','每季','每半年','每年'];
+const app = document.getElementById('app');
+const statusEl = document.getElementById('status');
+const params = new URLSearchParams(location.search);
+const personName = (params.get('name') || '').replace(/\s+/g, ' ').trim();
+
+function esc(s) { return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+let statusTimer = null;
+function showStatus(msg, isErr) {
+  clearTimeout(statusTimer);
+  statusEl.textContent = msg;
+  statusEl.className = 'status' + (isErr ? ' err' : '');
+  if (!isErr) statusTimer = setTimeout(() => { statusEl.textContent = ''; }, 2000);
+}
+
+async function api(p, retry) {
+  const url = API_URL + '?' + new URLSearchParams(Object.assign({ _t: Date.now() }, p)).toString();
+  let lastErr;
+  for (let i = 0; i < (retry ? 3 : 1); i++) {
+    if (i) await new Promise(r => setTimeout(r, 1200 * i));
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 45000);
+    try {
+      const res = await fetch(url, { cache: 'no-store', signal: ctl.signal });
+      const data = JSON.parse(await res.text());
+      if (data.error) throw new Error(data.error);
+      return data;
+    } catch (e) {
+      lastErr = e.name === 'AbortError' ? new Error('連線逾時') : e;
+      if (/找不到|已經沒有|已經有/.test(lastErr.message)) break;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr;
+}
+// 寫入一個一個依序送、不重試（完成重試會把日期推兩次）
+let writeQueue = Promise.resolve();
+function write(p) {
+  const run = writeQueue.then(() => api(p, false));
+  writeQueue = run.catch(() => {});
+  return run;
+}
+
+// ===== 名單頁 =====
+async function renderPeople() {
+  document.title = '🌿 個人禱告頁｜名單';
+  app.innerHTML = '<h1>🌿 個人禱告頁</h1><div class="sub">網絡禱告的備註，一行一個事項。勾選的人，事項才會進 all.html</div>'
+    + '<input type="text" id="q" placeholder="搜尋姓名"><div id="list" style="margin-top:12px"><div class="empty">載入中…</div></div>';
+  let data;
+  try { data = await api({ action: 'getNoteItemPeople' }, true); }
+  catch (e) { document.getElementById('list').innerHTML = '<div class="empty">載入失敗：' + esc(e.message) + '</div>'; return; }
+  const people = (data.people || []).filter(p => p.total > 0);
+  const listEl = document.getElementById('list');
+  const draw = () => {
+    const q = document.getElementById('q').value.trim();
+    const shown = people.filter(p => !q || p.name.indexOf(q) !== -1);
+    shown.sort((a, b) => (b.selected - a.selected) || (b.due - a.due));
+    listEl.innerHTML = shown.length ? '' : '<div class="empty">沒有符合的人（備註是空的不列）</div>';
+    shown.forEach(p => {
+      const div = document.createElement('div');
+      div.className = 'list-item person';
+      div.innerHTML = '<div class="main"><a href="?name=' + encodeURIComponent(p.name) + '">' + esc(p.name) + '</a>'
+        + '<div class="meta">' + p.total + ' 個事項・今天 ' + p.due + ' 項・' + esc(p.cycle || '未設週期') + '</div></div>'
+        + '<label class="switch"><input type="checkbox"' + (p.selected ? ' checked' : '') + '> 進 all.html</label>';
+      const cb = div.querySelector('input');
+      cb.addEventListener('change', () => {
+        cb.disabled = true;
+        write({ action: 'setNoteItemSelected', name: p.name, on: cb.checked ? '1' : '0' })
+          .then(() => { p.selected = cb.checked; showStatus(p.name + (cb.checked ? ' 的事項已進 all.html' : ' 的事項已移出 all.html')); })
+          .catch(e => { cb.checked = !cb.checked; showStatus('設定失敗：' + e.message, true); })
+          .finally(() => { cb.disabled = false; });
+      });
+      listEl.appendChild(div);
+    });
+  };
+  document.getElementById('q').addEventListener('input', draw);
+  draw();
+}
+
+// ===== 個人頁 =====
+let items = [];      // 這個人全部事項（含沒到期）
+let dueItems = [];   // 今天要禱告的（翻頁用）
+let pos = 0;
+let tab = 'today';
+let selected = false;
+
+async function loadPerson() {
+  try {
+    const data = await api({ action: 'getNoteItems', name: personName, all: '1' }, true);
+    items = data.items || [];
+    selected = (data.selected || []).indexOf(personName) !== -1;
+    dueItems = items.filter(it => it.due);
+    for (let i = dueItems.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [dueItems[i], dueItems[j]] = [dueItems[j], dueItems[i]]; }
+    pos = 0;
+    renderPerson();
+  } catch (e) {
+    app.innerHTML = '<a class="back" href="person.html">← 名單</a><h1>' + esc(personName) + '</h1><div class="empty">載入失敗：' + esc(e.message) + '</div>';
+  }
+}
+
+function renderPerson() {
+  document.title = '🌿 為' + personName + '禱告';
+  app.innerHTML = '<a class="back" href="person.html">← 名單</a>'
+    + '<h1>🌿 為「' + esc(personName) + '」禱告</h1>'
+    + '<div class="sub">今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項'
+    + '　<label class="switch" style="display:inline-flex"><input type="checkbox" id="sel"' + (selected ? ' checked' : '') + '> 進 all.html</label></div>'
+    + '<div class="tabs"><button data-tab="today">🙏 今天</button><button data-tab="all">📋 全部事項</button></div>'
+    + '<div id="body"></div>';
+  app.querySelectorAll('.tabs button').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+    b.addEventListener('click', () => { stopSpeak(); tab = b.dataset.tab; renderPerson(); });
+  });
+  const sel = document.getElementById('sel');
+  sel.addEventListener('change', () => {
+    sel.disabled = true;
+    write({ action: 'setNoteItemSelected', name: personName, on: sel.checked ? '1' : '0' })
+      .then(() => { selected = sel.checked; showStatus(sel.checked ? '事項已進 all.html' : '事項已移出 all.html（只在這裡禱告）'); })
+      .catch(e => { sel.checked = !sel.checked; showStatus('設定失敗：' + e.message, true); })
+      .finally(() => { sel.disabled = false; });
+  });
+  if (tab === 'today') renderCard(); else renderList();
+}
+
+function cycleSelectHtml(value) {
+  return '<select id="cycle">' + (CYCLES.indexOf(value) === -1 ? '<option value="">選擇週期</option>' : '')
+    + CYCLES.map(c => '<option' + (c === value ? ' selected' : '') + '>' + c + '</option>').join('') + '</select>';
+}
+
+function renderCard() {
+  const body = document.getElementById('body');
+  if (!dueItems.length) {
+    body.innerHTML = '<div class="card"><div class="empty">今天的事項都禱告完了 🙌</div></div>' + addBoxHtml();
+    bindAdd();
+    return;
+  }
+  pos = ((pos % dueItems.length) + dueItems.length) % dueItems.length;
+  const it = dueItems[pos];
+  body.innerHTML = '<div class="card">'
+    + '<span class="badge">第 ' + (pos + 1) + ' 項 / 共 ' + dueItems.length + ' 項</span>'
+    + '<textarea id="text" rows="3">' + esc(it.text) + '</textarea>'
+    + '<label class="small">週期' + (it.ownCycle ? '' : '（沿用' + esc(personName) + '的週期）') + '</label>' + cycleSelectHtml(it.cycle)
+    + '<div class="meta">' + (it.lastDate ? '上次禱告 ' + esc(it.lastDate) : '還沒禱告過') + '</div>'
+    + '<div class="row"><button class="big complete" id="done">✅ 完成</button></div>'
+    + '<div class="row"><button class="big nav" id="prev">◀ 上一項</button><button class="big nav" id="next">下一項 ▶</button></div>'
+    + '<div class="row"><button class="big speak" id="speak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button><button class="big del" id="del">🗑 刪除</button></div>'
+    + '</div>' + addBoxHtml();
+  bindAdd();
+  bindTextEdit(it, document.getElementById('text'));
+  document.getElementById('cycle').addEventListener('change', e => changeCycle(it, e.target.value));
+  document.getElementById('done').addEventListener('click', () => complete(it));
+  document.getElementById('prev').addEventListener('click', () => { stopSpeak(); pos--; renderCard(); });
+  document.getElementById('next').addEventListener('click', () => { stopSpeak(); pos++; renderCard(); });
+  document.getElementById('speak').addEventListener('click', () => speaking ? stopSpeak(true) : startSpeak());
+  bindDelete(document.getElementById('del'), it);
+}
+
+function renderList() {
+  const body = document.getElementById('body');
+  body.innerHTML = '<div id="lst"></div>' + addBoxHtml();
+  bindAdd();
+  const lst = document.getElementById('lst');
+  if (!items.length) { lst.innerHTML = '<div class="empty">還沒有事項，從下面新增</div>'; return; }
+  items.forEach(it => {
+    const div = document.createElement('div');
+    div.className = 'list-item' + (it.due ? ' due' : '');
+    div.innerHTML = '<div class="main"><textarea rows="1" style="font-size:18px;margin:0">' + esc(it.text) + '</textarea>'
+      + '<div class="meta">' + esc(it.cycle || '未設週期') + '・' + (it.due ? '今天要禱告' : '下次 ' + esc(it.nextDate)) + '</div></div>'
+      + '<button class="btn del" style="border-radius:12px">🗑</button>';
+    bindTextEdit(it, div.querySelector('textarea'));
+    bindDelete(div.querySelector('button'), it);
+    lst.appendChild(div);
+  });
+}
+
+function addBoxHtml() {
+  return '<div class="add"><input type="text" id="newItem" placeholder="新增事項（會加在備註最後一行）"><button class="btn" id="addBtn">＋ 新增</button></div>';
+}
+function bindAdd() {
+  const input = document.getElementById('newItem');
+  const go = () => {
+    const text = input.value.replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    if (items.some(it => it.text === text)) { showStatus('已經有這個事項了', true); return; }
+    input.value = '';
+    showStatus('新增中…');
+    write({ action: 'addNoteItem', name: personName, text })
+      .then(() => {
+        const it = { name: personName, text, cycle: items[0] ? items[0].personCycle : '', ownCycle: false, due: true, lastDate: '' };
+        items.push(it);
+        dueItems.push(it);
+        showStatus('已新增');
+        renderPerson();
+      })
+      .catch(e => showStatus('新增失敗：' + e.message, true));
+  };
+  document.getElementById('addBtn').addEventListener('click', go);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+}
+
+// 改文字：停 1 秒或離開文字框就存（改的是備註裡那一行）
+function bindTextEdit(it, ta) {
+  let timer = null;
+  const save = () => {
+    clearTimeout(timer);
+    const value = ta.value.replace(/\s+/g, ' ').trim();
+    if (!value || value === it.text) return;
+    const old = it.text;
+    it.text = value;
+    write({ action: 'renameNoteItem', name: personName, text: old, value })
+      .then(() => showStatus('已儲存'))
+      .catch(e => { it.text = old; showStatus('儲存失敗：' + e.message, true); });
+  };
+  ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(save, 1000); });
+  ta.addEventListener('blur', save);
+}
+
+function changeCycle(it, value) {
+  if (!value) return;
+  const old = it.cycle;
+  it.cycle = value;
+  it.ownCycle = true;
+  write({ action: 'setNoteItemCycle', name: personName, text: it.text, value })
+    .then(() => showStatus('週期已改成「' + value + '」'))
+    .catch(e => { it.cycle = old; showStatus('改週期失敗：' + e.message, true); });
+}
+
+function removeLocal(it) {
+  items = items.filter(x => x !== it);
+  dueItems = dueItems.filter(x => x !== it);
+}
+
+function complete(it) {
+  removeLocal(it);
+  it.due = false;
+  items.push(it);
+  showStatus('完成中…');
+  renderPerson();
+  return write({ action: 'completeNoteItem', name: personName, text: it.text })
+    .then(d => { it.nextDate = d.newDate || ''; it.lastDate = '今天'; showStatus('已完成，下次 ' + (d.newDate || '')); if (tab === 'all') renderList(); })
+    .catch(e => { removeLocal(it); it.due = true; items.push(it); dueItems.push(it); showStatus('完成失敗：' + e.message, true); renderPerson(); });
+}
+
+// 刪除：點兩下（2.5 秒內）才刪，備註裡那一行一起拿掉
+function bindDelete(btn, it) {
+  let armed = false, timer = null;
+  btn.addEventListener('click', () => {
+    if (!armed) {
+      armed = true;
+      btn.classList.add('armed');
+      const orig = btn.textContent;
+      btn.textContent = '再按一次刪除';
+      timer = setTimeout(() => { armed = false; btn.classList.remove('armed'); btn.textContent = orig; }, 2500);
+      return;
+    }
+    clearTimeout(timer);
+    stopSpeak();
+    removeLocal(it);
+    renderPerson();
+    write({ action: 'deleteNoteItem', name: personName, text: it.text })
+      .then(() => showStatus('已刪除'))
+      .catch(e => { items.push(it); if (it.due) dueItems.push(it); showStatus('刪除失敗：' + e.message, true); renderPerson(); });
+  });
+}
+
+// 朗讀（瀏覽器內建語音）：唸「姓名。事項。週期」三遍，再自動到下一項（不自動完成）
+let speaking = false;
+function stopSpeak(rerender) {
+  if (!speaking) return;
+  speaking = false;
+  speechSynthesis.cancel();
+  if (rerender && tab === 'today') renderCard();
+}
+function speakOnce(text) {
+  return new Promise(resolve => {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'zh-TW';
+    u.rate = 0.95;
+    u.onend = u.onerror = () => resolve();
+    speechSynthesis.speak(u);
+  });
+}
+async function startSpeak() {
+  if (!('speechSynthesis' in window)) { showStatus('這個瀏覽器不支援朗讀', true); return; }
+  if (!dueItems.length) return;
+  speaking = true;
+  renderCard();
+  let left = dueItems.length; // 唸完一輪就停
+  while (speaking && dueItems.length && left-- > 0) {
+    const it = dueItems[pos % dueItems.length];
+    for (let n = 1; n <= 3 && speaking; n++) {
+      await speakOnce(n + '。' + personName + '。' + it.text + '。' + (it.cycle || ''));
+    }
+    if (!speaking) break;
+    pos++;
+    renderCard();
+  }
+  stopSpeak(true);
+}
+
+if (personName) loadPerson(); else renderPeople();
+</script>
+</body>
+</html>
