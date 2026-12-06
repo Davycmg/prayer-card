@@ -149,6 +149,7 @@
     background: white; color: var(--main-primary); font-size: 11px; line-height: 1.3; cursor: pointer;
   }
   .quad-btn:active { opacity: 0.7; }
+  .quad-btn.armed { background: #f5b400; color: #3a2a00; border-color: #f5b400; }
   /* 滿福寶七重祝福：備註欄下面一排七顆小按鈕，點一下把詞加進備註、再點一下拿掉（2026-11-27） */
   .blessing-row { display: flex; gap: 4px; margin-top: 6px; }
   .blessing-btn {
@@ -2668,12 +2669,36 @@ el.addToNetworkBtn.addEventListener('click', () => {
 });
 
 // 「⭐ 進入 Highlight 候選區」（2026-12-03，所有來源）：把卡片文字放進首頁「今天的 Highlight」候選區（30 格）第一個空格。
-// 後端 addHighlightCandidate：已經在候選區就不重複加、滿了回錯誤。卡片本身不動，不提供復原（到首頁設定刪掉即可）。
+// 後端 addHighlightCandidate：已經在候選區就不重複加、滿了回錯誤。不提供復原（到首頁設定刪掉即可）。
+// 2026-12-06：點兩下才送（第一下變「再按一次進入候選區」，CAND_ARM_MS 內再按）；成功後這一項文字加前綴
+// 「已進候選區：」（走一般改文字，可在操作歷程復原；網絡（姓名）與不能改文字的來源不加）。送去候選區的文字不含前綴。
+const CAND_ARM_MS = 2500;
+const CAND_PREFIX = '已進候選區：';
+var candArmedItem = null;
+var candArmTimer = null;
+var CAND_BTN_TEXT = el.toHighlightCandBtn.textContent;
+function disarmCand() {
+  candArmedItem = null;
+  clearTimeout(candArmTimer);
+  el.toHighlightCandBtn.classList.remove('armed');
+  el.toHighlightCandBtn.textContent = CAND_BTN_TEXT;
+}
 el.toHighlightCandBtn.addEventListener('click', () => {
   const item = currentItem();
+  const config = currentConfig();
   if (!item) return;
+  if (candArmedItem !== item) {
+    disarmCand();
+    candArmedItem = item;
+    el.toHighlightCandBtn.classList.add('armed');
+    el.toHighlightCandBtn.textContent = '⭐ 再按一次進入候選區';
+    candArmTimer = setTimeout(disarmCand, CAND_ARM_MS);
+    return;
+  }
+  disarmCand();
   flushPendingSaveIfAny();
-  const text = String(el.itemText.value || item.text || '').trim();
+  const fullText = String(el.itemText.value || item.text || '').trim();
+  const text = fullText.startsWith(CAND_PREFIX) ? fullText.slice(CAND_PREFIX.length).trim() : fullText;
   if (!text) { showStatus('這一項沒有文字', true); return; }
   showStatus('加入 Highlight 候選區中...');
   apiCallWithRetry(MULTI_API_URL, { action: 'addHighlightCandidate', text: text })
@@ -2682,6 +2707,17 @@ el.toHighlightCandBtn.addEventListener('click', () => {
       showStatus(data.status === 'existing'
         ? `已經在 Highlight 候選區（第 ${data.index} 格）：${data.text}`
         : `已加入 Highlight 候選區第 ${data.index} 格：${data.text}`);
+      // 加前綴：可改文字、不是網絡（姓名）、還沒有前綴
+      if (!config || item.source === 'network' || !fieldEditable(config, 'text')) return;
+      const cur = String(item.text || '');
+      if (cur.trim().startsWith(CAND_PREFIX)) return;
+      const newText = CAND_PREFIX + cur.trim();
+      if (currentItem() === item) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        el.itemText.value = newText;
+      }
+      flushSave(item, config, 'text', newText);
     })
     .catch(err => showStatus('加入候選區失敗：' + err.message, true));
 });
