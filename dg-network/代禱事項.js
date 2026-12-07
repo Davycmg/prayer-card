@@ -119,6 +119,53 @@ function setNoteItemSelected_(name, on) {
   });
 }
 
+// ===== 群組（2026-12-07）：幾個人合成一組，person.html?group=群組名 一起禱告 =====
+// 存在文件屬性 NOTE_ITEM_GROUPS：[{ name: 群組名, members: [姓名…] }]（依建立順序）
+const NOTE_ITEM_GROUPS_KEY_ = 'NOTE_ITEM_GROUPS';
+function getNoteItemGroups_() {
+  try {
+    const list = JSON.parse(PropertiesService.getDocumentProperties().getProperty(NOTE_ITEM_GROUPS_KEY_) || '[]');
+    return Array.isArray(list) ? list.filter(g => g && noteItemNorm_(g.name)).map(g => ({
+      name: noteItemNorm_(g.name),
+      members: (Array.isArray(g.members) ? g.members : []).map(noteItemNorm_).filter((m, i, a) => m && a.indexOf(m) === i)
+    })) : [];
+  } catch (e) {
+    return [];
+  }
+}
+function saveNoteItemGroups_(groups) {
+  PropertiesService.getDocumentProperties().setProperty(NOTE_ITEM_GROUPS_KEY_, JSON.stringify(groups));
+}
+// 建立／修改群組：members 是 JSON 陣列；oldName 有帶就是改名（找不到 oldName 當新建）。回傳原本的內容給復原用
+function saveNoteItemGroup_(name, membersJson, oldName) {
+  name = noteItemNorm_(name);
+  oldName = noteItemNorm_(oldName) || name;
+  if (!name) throw new Error('群組名稱不能空白');
+  let members;
+  try { members = JSON.parse(membersJson || '[]'); } catch (e) { throw new Error('成員格式錯誤'); }
+  members = (Array.isArray(members) ? members : []).map(noteItemNorm_).filter((m, i, a) => m && a.indexOf(m) === i);
+  if (!members.length) throw new Error('群組至少要有一個人');
+  return withGroupLock_(() => {
+    const groups = getNoteItemGroups_();
+    const idx = groups.findIndex(g => g.name === oldName);
+    if (name !== oldName && groups.some(g => g.name === name)) throw new Error('已經有叫「' + name + '」的群組');
+    const old = idx === -1 ? null : groups[idx];
+    if (idx === -1) groups.push({ name: name, members: members });
+    else groups[idx] = { name: name, members: members };
+    saveNoteItemGroups_(groups);
+    return { success: true, group: { name: name, members: members }, old: old, groups: groups };
+  });
+}
+function deleteNoteItemGroup_(name) {
+  name = noteItemNorm_(name);
+  return withGroupLock_(() => {
+    const groups = getNoteItemGroups_();
+    const old = groups.find(g => g.name === name) || null;
+    saveNoteItemGroups_(groups.filter(g => g.name !== name));
+    return { success: true, old: old };
+  });
+}
+
 // 所有人（管理頁用）：姓名、事項數、今天到期幾項、有沒有選進 all.html
 function getNoteItemPeople_() {
   const data = readNotePersons_();
@@ -130,7 +177,7 @@ function getNoteItemPeople_() {
     p.lines.forEach(text => { if (noteItemIsDue_(p, state[noteItemKey_(name, text)])) due++; });
     return { name: name, total: p.lines.length, due: due, cycle: p.cycle, selected: selected.indexOf(name) !== -1 };
   });
-  return { people: people, selected: selected };
+  return { people: people, selected: selected, groups: getNoteItemGroups_() };
 }
 
 function noteItemIsDue_(p, s) {
@@ -141,17 +188,24 @@ function noteItemIsDue_(p, s) {
 // 今天要代禱的事項。
 // scope='selected'（all.html）：只回選定的人；name＝某一個人（個人頁），all='1' 時連沒到期的也回（附 due、nextDate）。
 // 都沒帶：全部的人（相容舊版前端）
-function getNoteItems_(scope, onlyName, includeAll) {
+// groupName＝某個群組（群組頁）：成員的事項，依成員順序
+function getNoteItems_(scope, onlyName, includeAll, groupName) {
   const data = readNotePersons_();
   const state = readNoteItemRows_(getNoteItemSheet_());
   const selected = getNoteItemSelected_();
   onlyName = noteItemNorm_(onlyName);
   if (onlyName && !data.persons[onlyName]) throw new Error('找不到「' + onlyName.slice(0, 30) + '」，可能已被刪除或改名');
+  let group = null;
+  if (noteItemNorm_(groupName)) {
+    group = getNoteItemGroups_().find(g => g.name === noteItemNorm_(groupName));
+    if (!group) throw new Error('找不到群組「' + noteItemNorm_(groupName).slice(0, 30) + '」');
+  }
+  const order = group ? group.members.filter(m => data.persons[m]) : data.order;
   const showAll = includeAll === true || includeAll === '1' || includeAll === 'true';
   const items = [];
-  data.order.forEach(name => {
+  order.forEach(name => {
     if (onlyName && name !== onlyName) return;
-    if (!onlyName && scope === 'selected' && selected.indexOf(name) === -1) return;
+    if (!onlyName && !group && scope === 'selected' && selected.indexOf(name) === -1) return;
     const p = data.persons[name];
     p.lines.forEach(text => {
       const s = state[noteItemKey_(name, text)];
@@ -166,7 +220,10 @@ function getNoteItems_(scope, onlyName, includeAll) {
       });
     });
   });
-  return { items: items, total: items.length, selected: selected };
+  return {
+    items: items, total: items.length, selected: selected,
+    group: group ? { name: group.name, members: group.members, missing: group.members.filter(m => !data.persons[m]) } : undefined
+  };
 }
 
 // 個人頁「新增事項」：在這個人（第一列）備註最後加一行。已經有同樣的行就不重複加
@@ -377,6 +434,15 @@ function renameNoteItemPerson_(oldName, newName) {
     selected[selected.indexOf(oldName)] = newName;
     saveNoteItemSelected_(selected.filter((x, i) => selected.indexOf(x) === i));
   }
+  const groups = getNoteItemGroups_();
+  let groupChanged = false;
+  groups.forEach(g => g.members = g.members.map(m => {
+    if (m !== oldName) return m;
+    groupChanged = true;
+    return newName;
+  }).filter((m, i, a) => a.indexOf(m) === i));
+  if (groupChanged) saveNoteItemGroups_(groups);
+  if (sheet.getLastRow() < 2) return n;
   const names = sheet.getRange(2, NOTE_ITEM_COL.NAME, sheet.getLastRow() - 1, 1).getValues();
   names.forEach((v, i) => {
     if (noteItemNorm_(v[0]) !== oldName) return;
@@ -390,7 +456,10 @@ function renameNoteItemPerson_(oldName, newName) {
 function handleNoteItemApi_(e, action) {
   const p = e.parameter;
   switch (action) {
-    case 'getNoteItems': return getNoteItems_(p.scope, p.name, p.all);
+    case 'getNoteItems': return getNoteItems_(p.scope, p.name, p.all, p.group);
+    case 'getNoteItemGroups': return { groups: getNoteItemGroups_() };
+    case 'saveNoteItemGroup': return saveNoteItemGroup_(p.group, p.members, p.oldName);
+    case 'deleteNoteItemGroup': return deleteNoteItemGroup_(p.group);
     case 'getNoteItemPeople': return getNoteItemPeople_();
     case 'setNoteItemSelected': return setNoteItemSelected_(p.name, p.on);
     case 'addNoteItem': return addNoteItem_(p.name, p.text);
