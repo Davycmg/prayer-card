@@ -711,14 +711,28 @@ const HIGHLIGHT_MAX = 12; // 第 1 個固定是 Google Task（2026-12-04 從 7 �
 const HIGHLIGHT_CANDIDATE_MAX = 30; // 候選區：只是先記著，不參加抽籤（2026-12-03 從 7 改 30）
 const HIGHLIGHT_GOOGLE_TASK = 'Google Task';
 
+// 自動補位（2026-12-07）：空格一律往後擠，不會東空一格西空一格
+function compactTexts(arr) {
+  return (Array.isArray(arr) ? arr : []).map(t => String(t || '').trim()).filter(Boolean);
+}
+function compactInputs(selector) {
+  const inputs = Array.from(document.querySelectorAll(selector));
+  const values = compactTexts(inputs.map(el => el.value));
+  inputs.forEach((el, i) => { el.value = values[i] || ''; });
+}
+function compactHighlightForm() {
+  compactInputs('.hl-item-input');
+  compactInputs('.hl-candidate-input');
+}
+
 function loadHighlightSettings() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(HIGHLIGHT_SETTINGS_KEY) || 'null'); } catch (err) {}
-  const items = (saved && Array.isArray(saved.items)) ? saved.items.slice(0, HIGHLIGHT_MAX - 1) : [];
+  const items = compactTexts(saved && saved.items).slice(0, HIGHLIGHT_MAX - 1);
   return {
     googleTask: !saved || saved.googleTask !== false,
     items: items,
-    candidates: (saved && Array.isArray(saved.candidates)) ? saved.candidates.slice(0, HIGHLIGHT_CANDIDATE_MAX) : [],
+    candidates: compactTexts(saved && saved.candidates).slice(0, HIGHLIGHT_CANDIDATE_MAX),
     minutes: (saved && saved.minutes) || 25
   };
 }
@@ -801,6 +815,7 @@ function openHighlightSettings() {
       input.placeholder = `Highlight ${i + 1}`;
       input.value = settings.items[i - 1] || '';
       attachMultiTap(input, n => { if (n >= 2) moveHighlightToCandidate(input); });
+      input.addEventListener('change', compactHighlightForm);
     }
     box.appendChild(row);
   }
@@ -818,6 +833,7 @@ function openHighlightSettings() {
       if (n >= 3) removeCandidate(input);
       else if (n === 2) moveCandidateToHighlight(input);
     });
+    input.addEventListener('change', compactHighlightForm);
     row.appendChild(input);
     candBox.appendChild(row);
   }
@@ -895,6 +911,7 @@ function removeCandidate(candInput) {
 }
 
 function collectHighlightForm() {
+  compactHighlightForm();
   return {
     googleTask: document.getElementById('highlightGoogleTaskCheck').checked,
     items: Array.from(document.querySelectorAll('.hl-item-input')).map(el => el.value.trim()),
@@ -938,6 +955,7 @@ document.getElementById('highlightSettingsCancel').addEventListener('click', fun
 
 document.getElementById('highlightSettingsSave').addEventListener('click', async function () {
   const saveBtn = this;
+  compactHighlightForm();
   const items = Array.from(document.querySelectorAll('.hl-item-input')).map(el => el.value.trim());
   const candidates = Array.from(document.querySelectorAll('.hl-candidate-input')).map(el => el.value.trim());
   const minutes = Math.min(240, Math.max(1, parseInt(document.getElementById('highlightMinutes').value, 10) || 25));

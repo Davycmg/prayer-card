@@ -98,6 +98,10 @@ Google Sheets + Apps Script 禱告卡片工具。`.clasp.json`、`.github/workfl
 
 Highlight 改成 12 格（2026-12-04，第 1 格仍是 Google Task；前端 `HIGHLIGHT_MAX`、後端 `HIGHLIGHT_MAX_ITEMS`=11）。點擊改成 `attachMultiTap` 數次數（每下間隔 400ms 內算連續，停 400ms 後才執行，才分得出兩下／三下）：Highlight 點兩下＝移回候選區第一個空格（`moveHighlightToCandidate`，候選區已有就只拿掉）；候選區點兩下＝移到 Highlight、點三下＝刪除（`removeCandidate`）。都立即存檔。
 
+Highlight／候選區自動補位（2026-12-07）：清單不留空格，刪掉、移走或清空一格，後面的自動往前補（首頁 `compactHighlightForm()`，打開設定、改完離開格子、儲存時都會整理；後端 `saveHighlightSettings`／`addHighlightCandidate` 也用 `compactHighlightList_()` 去掉空格）。
+
+all.html「⭐ Highlight」來源（2026-12-07）：篩選列最後一顆，把 Highlight（第 1 格 Google Task 不算）與候選區每一格當一張卡片（標示「⭐ Highlight」或「📝 Highlight 候選區」），**沒有週期**。後端 `getHighlightEntries`；改文字＝`updateHighlightEntry`（`kind` item／cand、`index`、`expect` 舊文字，對不上改找同文字）、刪除＝`removeHighlightEntry`（拿掉後往前補位），都進操作歷程可復原（刪除的復原是插回原位置）。「完成」＝今天先不看，只記這台裝置 localStorage `allHtml_highlightDone`，隔天又出現。這種卡片不顯示「⭐ 進入 Highlight 候選區」。後端靠 workflow 自動發布。
+
 ## 日曆記錄的長度上限（隨機抽待辦任務／Highlight）
 
 「隨機抽待辦任務」是用下一次點擊的時間回填上一筆的結束時間，所以隔夜才再抽會產生跨夜的行程。`DRAW_TASK_MAX_DURATION_MINUTES`（`禱告卡部署.gs`，預設 60 分鐘）限制一筆最長只記到「開始 + 60 分鐘」；Highlight 則最多記到「預計結束 + 60 分鐘」。

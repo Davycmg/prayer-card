@@ -83,6 +83,7 @@
   .source-badge.multi { background: var(--clay); }
   .source-badge.task { background: #a65b8a; }
   .source-badge.bible { background: #7a6a3a; }
+  .source-badge.highlight { background: #6b4fa0; }
   .source-badge.noteitem { background: #5f8f3e; }
   .dup-warning {
     display: inline-block;
@@ -322,6 +323,7 @@
   <button type="button" data-source="task">📋 待辦</button>
   <button type="button" data-source="line">💬 LINE</button>
   <button type="button" data-source="bible">📖 經文</button>
+  <button type="button" data-source="highlight">⭐ Highlight</button>
 </div>
 
 <div class="card">
@@ -710,8 +712,53 @@ const SOURCE_CONFIG = {
     note: { editable: false },
     complete: (item) => { markBibleDone(item); return Promise.resolve(); },
     delete: { show: false }
+  },
+  // ⭐ Highlight（2026-12-07）：首頁「今天的 Highlight」設定裡的 Highlight（第 1 格 Google Task 不算）與候選區，
+  // 一格一張卡片，沒有週期。改文字／刪除直接改首頁設定（禱告卡 updateHighlightEntry／removeHighlightEntry，
+  // 刪除＝那格清空）；「完成」只是今天先不看，記在這台裝置 localStorage（allHtml_highlightDone），明天再出現。
+  highlight: {
+    label: '⭐ Highlight', badgeClass: 'highlight',
+    text: {
+      editable: true, noAi: true, required: true,
+      save: (item, value, prevText) => apiCallWithRetry(MULTI_API_URL, { action: 'updateHighlightEntry', kind: item.kind, index: item.index, expect: prevText, value })
+        .then(d => { if (d && d.index !== undefined) item.index = d.index; return d; })
+    },
+    cycle: { show: false },
+    tag: { show: false },
+    note: { editable: false },
+    complete: (item) => { markHighlightDoneToday(item); return Promise.resolve(); },
+    delete: {
+      show: true,
+      run: (item) => apiCallWithRetry(MULTI_API_URL, { action: 'removeHighlightEntry', kind: item.kind, index: item.index, expect: item.text })
+    }
   }
 };
+
+// ⭐ Highlight「完成」＝今天先不看（只記這台裝置，隔天自動清掉）
+const HIGHLIGHT_DONE_KEY = 'allHtml_highlightDone';
+function highlightTodayKey() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+}
+function loadHighlightDone() {
+  try {
+    const d = JSON.parse(localStorage.getItem(HIGHLIGHT_DONE_KEY) || 'null');
+    if (d && d.date === highlightTodayKey() && Array.isArray(d.keys)) return d.keys;
+  } catch (e) {}
+  return [];
+}
+function highlightDoneKeyOf(item) { return item.kind + '|' + item.text; }
+function markHighlightDoneToday(item) {
+  const keys = loadHighlightDone();
+  const k = highlightDoneKeyOf(item);
+  if (keys.indexOf(k) === -1) keys.push(k);
+  try { localStorage.setItem(HIGHLIGHT_DONE_KEY, JSON.stringify({ date: highlightTodayKey(), keys })); } catch (e) {}
+}
+function loadHighlightEntries() {
+  return apiCallWithRetry(MULTI_API_URL, { action: 'getHighlightEntries' }).then(d => {
+    const done = new Set(loadHighlightDone());
+    return { items: (d.items || []).filter(it => !done.has(highlightDoneKeyOf(it))) };
+  });
+}
 
 // ===== 🌿 事項跟網絡備註聯動（2026-12-06）=====
 // 後端已經改好了，這裡只同步本地清單，不用重新載入：
@@ -929,7 +976,7 @@ let cachePos = 0;
 // 之後再點其他項才是加進去／再點已選的是拿掉（2026-11-11）。
 // 'line' 不是獨立來源：是「待辦」（Google Tasks）裡由 linelog（LINE通知記錄.gs）建立的任務，
 // 標題格式「1 名字：訊息」（LINELOG_PREFIX + who + LINELOG_SEP），篩選時從「待辦」分出來（filterKeyOf）。
-const ALL_SOURCES = ['habit', 'network', 'noteitem', 'multi', 'task', 'line', 'bible'];
+const ALL_SOURCES = ['habit', 'network', 'noteitem', 'multi', 'task', 'line', 'bible', 'highlight'];
 function isLinelogTask(item) {
   return item.source === 'task' && /^1 [^：]+：/.test(String(item.text || ''));
 }
@@ -947,6 +994,8 @@ function loadActiveSources() {
       if (!saved.includes('bible') && ['habit', 'network', 'multi', 'task', 'line'].every(s => valid.includes(s))) valid.push('bible');
       // 2026-12-06 新增「🌿 事項」之前存的「全部」＝現在的全部
       if (!saved.includes('noteitem') && ['habit', 'network', 'multi', 'task', 'line', 'bible'].every(s => valid.includes(s))) valid.push('noteitem');
+      // 2026-12-07 新增「⭐ Highlight」之前存的「全部」＝現在的全部
+      if (!saved.includes('highlight') && ['habit', 'network', 'noteitem', 'multi', 'task', 'line', 'bible'].every(s => valid.includes(s))) valid.push('highlight');
       if (valid.length) return new Set(valid);
     }
   } catch (e) {}
@@ -1130,7 +1179,7 @@ async function apiCallWithRetry(baseUrl, params) {
   const logId = isWriteAction(params.action) ? opLogAdd(baseUrl, params, label) : null;
   const promise = isRowMutation(baseUrl, params)
     ? rowMutation(baseUrl, params, logId)
-    : NOTEITEM_ACTIONS.has(params.action)
+    : (NOTEITEM_ACTIONS.has(params.action) || HIGHLIGHT_ACTIONS.has(params.action))
       ? noteItemMutation(baseUrl, params, logId)
       : (opLogUpdate(logId, { state: 'sent' }), NO_RETRY_ACTIONS.has(params.action) ? apiCall(baseUrl, Object.assign({}, params), 45000) : apiCallRetrying(baseUrl, params));
   if (logId) {
@@ -1164,7 +1213,8 @@ const OPLOG_ACTION_LABELS = {
   undoCompleteByRow: '復原完成', undoDeleteByRow: '復原刪除', uncompleteTaskItem: '復原完成', restoreRow: '復原刪除',
   addNetworkItem: '加入禱告網絡', addHighlightCandidate: '進入 Highlight 候選區',
   completeNoteItem: '完成事項', setNoteItemCycle: '改事項週期', renameNoteItem: '改事項', deleteNoteItem: '刪除事項',
-  undoCompleteNoteItem: '復原完成事項', restoreNoteItem: '復原刪除事項', setNoteItemSelected: '事項進／出 all.html'
+  undoCompleteNoteItem: '復原完成事項', restoreNoteItem: '復原刪除事項', setNoteItemSelected: '事項進／出 all.html',
+  updateHighlightEntry: '改 Highlight', removeHighlightEntry: '刪除 Highlight'
 };
 
 // 伺服器回傳裡「復原」需要的資料：完成前的日期、垃圾桶列號、改之前的值、任務所在清單
@@ -1235,6 +1285,11 @@ function opLogUndoRequest(entry) {
     case 'completeTaskItem':
       if (!p.taskId) return null;
       return { action: 'uncompleteTaskItem', taskId: p.taskId, listId: r.listId || '' };
+    // ⭐ Highlight（2026-12-07）：改回舊文字；刪除＝把那格填回去
+    case 'updateHighlightEntry':
+    case 'removeHighlightEntry':
+      if (r.oldValue === undefined || r.index === undefined) return null;
+      return { action: 'updateHighlightEntry', kind: p.kind, index: r.index, expect: entry.action === 'removeHighlightEntry' ? '' : p.value, value: r.oldValue };
     default:
       return null;
   }
@@ -1258,7 +1313,7 @@ function undoOpLogEntry(entry, btn) {
     })
     .finally(renderOpLog);
 }
-const OPLOG_SOURCE_LABELS = { habit: '習慣', network: '網絡', noteitem: '事項', multi: '多方', task: '待辦' };
+const OPLOG_SOURCE_LABELS = { habit: '習慣', network: '網絡', noteitem: '事項', multi: '多方', task: '待辦', highlight: 'Highlight' };
 
 function isWriteAction(action) {
   return Object.prototype.hasOwnProperty.call(OPLOG_ACTION_LABELS, action);
@@ -1289,6 +1344,7 @@ saveOpLog();
 function findItemForParams(baseUrl, params) {
   return allItems.concat(recentlyRemovedItems).find(it => {
     if (NOTEITEM_ACTIONS.has(params.action)) return it.source === 'noteitem' && it.name === params.name && it.text === params.text;
+    if (HIGHLIGHT_ACTIONS.has(params.action)) return it.source === 'highlight' && it.kind === params.kind && it.text === params.expect;
     if (params.taskId) return it.source === 'task' && it.id === params.taskId;
     if (params.eventId) return it.source === 'habit' && it.id === params.eventId;
     if (params.row !== undefined) {
@@ -1306,7 +1362,7 @@ function opLogAdd(baseUrl, params, label) {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     t: Date.now(),
     action: params.action,
-    source: item ? item.source : NOTEITEM_ACTIONS.has(params.action) ? 'noteitem' : (params.taskId ? 'task' : params.eventId ? 'habit' : baseUrl === NETWORK_API_URL ? 'network' : 'multi'),
+    source: item ? item.source : NOTEITEM_ACTIONS.has(params.action) ? 'noteitem' : HIGHLIGHT_ACTIONS.has(params.action) ? 'highlight' : (params.taskId ? 'task' : params.eventId ? 'habit' : baseUrl === NETWORK_API_URL ? 'network' : 'multi'),
     text: label || params.expect || (item && item.text) || params.text || (isUpdate ? '' : params.value) || '',
     value: isUpdate ? String(params.value || '') : '',
     state: 'queued',
@@ -1571,6 +1627,8 @@ const mutationQueues = {};
 // 🌿 事項的寫入：用姓名＋事項文字對應，依序送（例如先改文字再完成，要等改名生效）、不重試
 // （逾時不代表伺服器沒做，重試完成會把日期推兩次；改文字／刪除重試會因為那一行已經改掉而報錯）
 const NOTEITEM_ACTIONS = new Set(['setNoteItemSelected', 'getNoteItems', 'completeNoteItem', 'undoCompleteNoteItem', 'setNoteItemCycle', 'renameNoteItem', 'deleteNoteItem', 'restoreNoteItem']);
+// ⭐ Highlight 的寫入也走同一條佇列依序送、不重試（改文字後馬上刪除，要等改名生效才找得到）
+const HIGHLIGHT_ACTIONS = new Set(['updateHighlightEntry', 'removeHighlightEntry']);
 let noteItemQueue = Promise.resolve();
 function noteItemMutation(baseUrl, params, logId) {
   if (params.action === 'getNoteItems') return apiCallRetrying(baseUrl, params);
@@ -1721,6 +1779,7 @@ function loadAll() {
   loadSource(generation, 'task', '待辦', apiCallWithRetry(MULTI_API_URL, { action: 'getTodayTasksList' }));
   loadLineImportance(generation);
   loadSource(generation, 'bible', '經文', loadBibleToday());
+  loadSource(generation, 'highlight', 'Highlight', loadHighlightEntries(), (item) => { item.id = 'h:' + item.kind + '|' + item.text; });
   tasksAllListsForDup = [];
   loadTasksAllListsForDup(generation);
 }
@@ -1912,14 +1971,14 @@ el.randomOrderToggle.addEventListener('change', () => {
 });
 
 function updateBreakdown() {
-  const counts = { habit: 0, network: 0, noteitem: 0, multi: 0, task: 0, line: 0, bible: 0 };
+  const counts = { habit: 0, network: 0, noteitem: 0, multi: 0, task: 0, line: 0, bible: 0, highlight: 0 };
   const workHours = isWorkHoursNow();
   allItems.forEach(it => { if (!isHiddenHTaskNow(it, workHours)) counts[filterKeyOf(it)]++; });
   const failedSet = new Set(lastFailedSources.map(f => f.source));
   const countLabel = (source, icon) => failedSet.has(source === 'line' ? 'task' : source) ? `${icon}⚠️載入失敗` : `${icon}${counts[source]}`;
 
   el.progressBreakdown.textContent =
-    [countLabel('habit', '🔁'), countLabel('network', '🌐'), countLabel('noteitem', '🌿'), countLabel('multi', '🙏'), countLabel('task', '📋'), countLabel('line', '💬'), countLabel('bible', '📖')].join(' ');
+    [countLabel('habit', '🔁'), countLabel('network', '🌐'), countLabel('noteitem', '🌿'), countLabel('multi', '🙏'), countLabel('task', '📋'), countLabel('line', '💬'), countLabel('bible', '📖'), countLabel('highlight', '⭐')].join(' ');
 
   if (lastFailedSources.length) {
     el.progressBreakdown.title = '點一下重新整理失敗的來源';
@@ -2023,7 +2082,9 @@ function renderFromView(pos) {
   scheduleZephyrPrefetch();
 
   el.progress.textContent = `第 ${cachePos + 1} 項 / 共 ${viewItems.length} 項`;
-  el.sourceBadge.textContent = item.source === 'noteitem' ? '🌿 為「' + item.name + '」的事項禱告' : config.label;
+  el.sourceBadge.textContent = item.source === 'noteitem' ? '🌿 為「' + item.name + '」的事項禱告'
+    : item.source === 'highlight' ? (item.kind === 'cand' ? '📝 Highlight 候選區' : '⭐ Highlight')
+    : config.label;
   el.sourceBadge.className = 'source-badge ' + config.badgeClass;
   renderHabitWhen(item);
 
@@ -2108,8 +2169,8 @@ function renderFromView(pos) {
   el.noteItemPersonRow.style.display = (item.source === 'network' || item.source === 'noteitem') ? 'flex' : 'none';
   if (item.source === 'network' || item.source === 'noteitem') renderNoteItemPersonRow(item);
 
-  // 「⭐ 進入 Highlight 候選區」：所有來源都有（2026-12-03）
-  el.highlightCandRow.style.display = 'flex';
+  // 「⭐ 進入 Highlight 候選區」：所有來源都有（2026-12-03）；本身就是 Highlight 的不用
+  el.highlightCandRow.style.display = item.source === 'highlight' ? 'none' : 'flex';
 }
 
 // 「習慣」項目標示：重複行程／過去／今天／未來（2026-11-11）。
