@@ -1162,6 +1162,15 @@ function doGet(e) {
       case 'addHighlightCandidate':
         result = addHighlightCandidate(e.parameter.text);
         break;
+      case 'getHighlightEntries':
+        result = getHighlightEntries();
+        break;
+      case 'updateHighlightEntry':
+        result = updateHighlightEntry(e.parameter.kind, e.parameter.index, e.parameter.expect, e.parameter.value);
+        break;
+      case 'removeHighlightEntry':
+        result = updateHighlightEntry(e.parameter.kind, e.parameter.index, e.parameter.expect, '');
+        break;
       case 'mergeLinelogTasks':
         result = mergeLinelogTasks();
         break;
@@ -1895,6 +1904,11 @@ const HIGHLIGHT_MAX_ITEMS = 11; // 另外第 1 個固定是 Google Task，合計
 const HIGHLIGHT_MAX_CANDIDATES = 30; // 候選區（不參加抽籤，2026-12-03 從 7 改 30）
 const HIGHLIGHT_CANDIDATE_MAX_CHARS = 80; // 每個候選最多字數（PropertiesService 單一值上限約 9KB）
 
+function compactHighlightList_(arr) {
+  return (Array.isArray(arr) ? arr : []).map(function (t) { return String(t || '').trim(); })
+    .filter(function (t) { return t !== ''; });
+}
+
 /** 回傳已存的 Highlight 設定；還沒存過時 settings 是 null（前端會改用自己的預設值）。 */
 function getHighlightSettings() {
   const raw = PropertiesService.getDocumentProperties().getProperty(HIGHLIGHT_SETTINGS_PROP_KEY);
@@ -1910,16 +1924,72 @@ function saveHighlightSettings(json) {
   }
   const settings = {
     googleTask: input.googleTask !== false,
-    items: (Array.isArray(input.items) ? input.items : []).slice(0, HIGHLIGHT_MAX_ITEMS).map(function (t) {
-      return String(t || '').trim();
-    }),
-    candidates: (Array.isArray(input.candidates) ? input.candidates : []).slice(0, HIGHLIGHT_MAX_CANDIDATES).map(function (t) {
-      return String(t || '').trim().slice(0, HIGHLIGHT_CANDIDATE_MAX_CHARS);
+    // 自動補位（2026-12-07）：空格拿掉，後面的往前補
+    items: compactHighlightList_(input.items).slice(0, HIGHLIGHT_MAX_ITEMS),
+    candidates: compactHighlightList_(input.candidates).slice(0, HIGHLIGHT_MAX_CANDIDATES).map(function (t) {
+      return t.slice(0, HIGHLIGHT_CANDIDATE_MAX_CHARS);
     }),
     minutes: Math.min(240, Math.max(1, parseInt(input.minutes, 10) || 25))
   };
   PropertiesService.getDocumentProperties().setProperty(HIGHLIGHT_SETTINGS_PROP_KEY, JSON.stringify(settings));
   return { success: true, settings: settings };
+}
+
+/**
+ * all.html「⭐ Highlight」來源（2026-12-07）：Highlight（第 1 格 Google Task 不算）與候選區的每一格當成一張卡片，沒有週期。
+ * kind：'item'＝Highlight（settings.items）、'cand'＝候選區（settings.candidates）；index 是在該陣列裡的位置。
+ */
+function getHighlightEntries() {
+  const raw = PropertiesService.getDocumentProperties().getProperty(HIGHLIGHT_SETTINGS_PROP_KEY);
+  const settings = raw ? JSON.parse(raw) : {};
+  const out = [];
+  [['item', settings.items], ['cand', settings.candidates]].forEach(function (pair) {
+    compactHighlightList_(pair[1]).forEach(function (text, i) {
+      out.push({ kind: pair[0], index: i, text: text });
+    });
+  });
+  return { items: out };
+}
+
+/**
+ * 改／刪除 Highlight 或候選區的某一格（value 空字串＝刪除，後面的往前補位）。
+ * expect 是前端看到的舊文字：index 那格對不上就改找同文字的格子，都找不到丟錯（首頁可能已經改過）。
+ * 回傳 index、oldValue 給操作歷程復原用。
+ */
+function updateHighlightEntry(kind, index, expect, value) {
+  const key = kind === 'item' ? 'items' : kind === 'cand' ? 'candidates' : '';
+  if (!key) throw new Error('kind 錯誤');
+  const max = key === 'items' ? HIGHLIGHT_MAX_ITEMS : HIGHLIGHT_MAX_CANDIDATES;
+  const v = String(value || '').replace(/\s+/g, ' ').trim().slice(0, HIGHLIGHT_CANDIDATE_MAX_CHARS);
+  const want = String(expect || '').trim();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const props = PropertiesService.getDocumentProperties();
+    const raw = props.getProperty(HIGHLIGHT_SETTINGS_PROP_KEY);
+    const settings = raw ? JSON.parse(raw) : { googleTask: true, items: [], candidates: [], minutes: 25 };
+    // 自動補位：清單沒有空格，刪除＝拿掉後面往前補；expect 空字串＝插回 index 那個位置（復原刪除用）
+    const arr = compactHighlightList_(settings[key]).slice(0, max);
+    let i = parseInt(index, 10);
+    let oldValue;
+    if (want === '') {
+      if (!v) throw new Error('缺少內容');
+      if (arr.length >= max) throw new Error('已經滿了（' + max + ' 格），請先清掉一格');
+      i = (i >= 0 && i <= arr.length) ? i : arr.length;
+      arr.splice(i, 0, v);
+      oldValue = '';
+    } else {
+      if (!(i >= 0 && arr[i] === want)) i = arr.indexOf(want);
+      if (i === -1) throw new Error('找不到「' + want + '」，可能已在首頁改過，請重新整理');
+      oldValue = arr[i];
+      if (v) arr[i] = v; else arr.splice(i, 1);
+    }
+    settings[key] = arr;
+    props.setProperty(HIGHLIGHT_SETTINGS_PROP_KEY, JSON.stringify(settings));
+    return { success: true, index: i, oldValue: oldValue };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
@@ -1935,16 +2005,12 @@ function addHighlightCandidate(text) {
     const props = PropertiesService.getDocumentProperties();
     const raw = props.getProperty(HIGHLIGHT_SETTINGS_PROP_KEY);
     const settings = raw ? JSON.parse(raw) : { googleTask: true, items: [], candidates: [], minutes: 25 };
-    const cands = (Array.isArray(settings.candidates) ? settings.candidates : []).slice(0, HIGHLIGHT_MAX_CANDIDATES)
-      .map(function (c) { return String(c || '').trim(); });
+    const cands = compactHighlightList_(settings.candidates).slice(0, HIGHLIGHT_MAX_CANDIDATES);
     const existing = cands.indexOf(t);
     if (existing !== -1) return { success: true, status: 'existing', index: existing + 1, text: t };
-    let idx = cands.indexOf('');
-    if (idx === -1) {
-      if (cands.length >= HIGHLIGHT_MAX_CANDIDATES) throw new Error('Highlight 候選區 ' + HIGHLIGHT_MAX_CANDIDATES + ' 格都滿了，請先到首頁設定清掉一些');
-      idx = cands.length;
-    }
-    cands[idx] = t;
+    if (cands.length >= HIGHLIGHT_MAX_CANDIDATES) throw new Error('Highlight 候選區 ' + HIGHLIGHT_MAX_CANDIDATES + ' 格都滿了，請先到首頁設定清掉一些');
+    const idx = cands.length;
+    cands.push(t);
     settings.candidates = cands;
     props.setProperty(HIGHLIGHT_SETTINGS_PROP_KEY, JSON.stringify(settings));
     return { success: true, status: 'added', index: idx + 1, text: t };
