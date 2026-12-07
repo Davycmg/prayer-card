@@ -974,6 +974,9 @@ function bibleSpeakText(item) {
   return (item.v === 1 ? item.book + '第' + item.ch + '章。' : '') + speakableText(item.text);
 }
 
+// person.html 的名單／?name= 只給開過 all.html 的裝置（自己的手機、電腦）用；給本人的是 ?k= 專屬連結（2026-12-07）
+try { localStorage.setItem('personHtml_admin', '1'); } catch (e) {}
+
 // 全部項目（四個來源合併後的清單，text 已正規化：網絡禱告用 name 補上）+ 目前依篩選顯示的子集
 let allItems = [];
 let viewItems = [];

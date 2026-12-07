@@ -429,6 +429,7 @@ function renameNoteItemPerson_(oldName, newName) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(NOTE_ITEM_SHEET_NAME) || getNoteItemSheet_();
   let n = 0;
+  renameNoteItemShareToken_(oldName, newName);
   const selected = getNoteItemSelected_();
   if (selected.indexOf(oldName) !== -1) {
     selected[selected.indexOf(oldName)] = newName;
@@ -452,10 +453,71 @@ function renameNoteItemPerson_(oldName, newName) {
   return n;
 }
 
+// ===== 給本人的專屬連結（2026-12-07）：person.html?k=代碼 =====
+// 把個人頁給本人自己禱告時，不能用 ?name=（改個名字就看到別人）。每個人一組隨機代碼，
+// 存文件屬性 NOTE_ITEM_SHARE_TOKENS（{ 姓名: 代碼 }）。帶 k 的請求一律只能動那個人的事項。
+const NOTE_ITEM_SHARE_KEY_ = 'NOTE_ITEM_SHARE_TOKENS';
+// 帶 k 時允許的 action（本人頁用得到的）；其他（名單、群組、進 all.html…）一律拒絕
+const NOTE_ITEM_TOKEN_ACTIONS_ = ['getNoteItems', 'addNoteItem', 'completeNoteItem', 'setNoteItemCycle', 'renameNoteItem', 'deleteNoteItem'];
+function getNoteItemShareTokens_() {
+  try {
+    const m = JSON.parse(PropertiesService.getDocumentProperties().getProperty(NOTE_ITEM_SHARE_KEY_) || '{}');
+    return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+  } catch (e) {
+    return {};
+  }
+}
+function saveNoteItemShareTokens_(m) {
+  PropertiesService.getDocumentProperties().setProperty(NOTE_ITEM_SHARE_KEY_, JSON.stringify(m));
+}
+function newNoteItemToken_() {
+  return Utilities.getUuid().replace(/-/g, '').slice(0, 20);
+}
+// 取得（沒有就建立）某人的代碼；reset='1' 換一組新的（舊連結立刻失效）
+function getNoteItemShareToken_(name, reset) {
+  name = noteItemNorm_(name);
+  if (!name) throw new Error('姓名不能空白');
+  return withGroupLock_(() => {
+    if (!readNotePersons_().persons[name]) throw new Error('找不到「' + name.slice(0, 30) + '」');
+    const m = getNoteItemShareTokens_();
+    const isReset = reset === true || reset === '1' || reset === 'true';
+    if (!m[name] || isReset) {
+      m[name] = newNoteItemToken_();
+      saveNoteItemShareTokens_(m);
+    }
+    return { success: true, name: name, k: m[name], reset: isReset };
+  });
+}
+function nameFromNoteItemToken_(k) {
+  k = String(k || '').trim();
+  const m = getNoteItemShareTokens_();
+  const name = Object.keys(m).find(n => m[n] === k);
+  if (!k || !name) throw new Error('這個連結已失效，請跟分享給你的人要新的連結');
+  return name;
+}
+function renameNoteItemShareToken_(oldName, newName) {
+  const m = getNoteItemShareTokens_();
+  if (!m[oldName]) return;
+  m[newName] = m[oldName];
+  delete m[oldName];
+  saveNoteItemShareTokens_(m);
+}
+
 // handleGroupApi_ 不認得的 action 交給這裡，不是的話回 undefined
 function handleNoteItemApi_(e, action) {
   const p = e.parameter;
+  if (p.k !== undefined && p.k !== '') {
+    if (NOTE_ITEM_TOKEN_ACTIONS_.indexOf(action) === -1) return { error: '這個連結不能做這個動作' };
+    p.name = nameFromNoteItemToken_(p.k);
+    delete p.group;
+    delete p.scope;
+    if (action === 'getNoteItems') {
+      const r = getNoteItems_('', p.name, p.all, '');
+      return { items: r.items, total: r.total, name: p.name };
+    }
+  }
   switch (action) {
+    case 'getNoteItemShareToken': return getNoteItemShareToken_(p.name, p.reset);
     case 'getNoteItems': return getNoteItems_(p.scope, p.name, p.all, p.group);
     case 'getNoteItemGroups': return { groups: getNoteItemGroups_() };
     case 'saveNoteItemGroup': return saveNoteItemGroup_(p.group, p.members, p.oldName);

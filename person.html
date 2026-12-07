@@ -54,13 +54,19 @@
 //   person.html?name=王銓興 → 這個人自己的事項卡片（今天到期的翻頁禱告、全部事項清單、新增事項）
 //   person.html            → 名單：每個人的事項數，勾選誰的事項要進 all.html（沒勾的只在這裡禱告）；群組的建立／編輯
 //   person.html?group=小組 → 群組頁（2026-12-07）：群組成員的事項合在一起禱告，卡片標示是誰的事項
+//   person.html?k=代碼     → 給本人的專屬連結（2026-12-07）：只有這個人的事項，沒有名單連結、不能看別人
+// 名單／?name=／?group= 只在「開過 all.html 的裝置」能用（all.html 載入時設 localStorage personHtml_admin），
+// 把專屬連結給本人，他的手機打開 person.html 或 ?name= 只會看到「需要專屬連結」。
 // 跟 all.html「🌿 事項」用同一份資料：完成、改文字、改週期、刪除都是同一套 action，備註會跟著改。
 const API_URL = 'https://script.google.com/macros/s/AKfycbxVIblgOu-oH0viw2Poowfda4a_feDaySi0bU5IQzVC_IDbKIm0oOEDhoVaqfmQuBfe/exec';
 const CYCLES = ['每天','每兩天','每三天','每四天','每五天','每週','每兩週','每月','每兩個月','每季','每半年','每年'];
 const app = document.getElementById('app');
 const statusEl = document.getElementById('status');
 const params = new URLSearchParams(location.search);
-const personName = (params.get('name') || '').replace(/\s+/g, ' ').trim();
+let personName = (params.get('name') || '').replace(/\s+/g, ' ').trim();
+const shareToken = (params.get('k') || '').trim();
+let isAdmin = false;
+try { isAdmin = localStorage.getItem('personHtml_admin') === '1'; } catch (e) {}
 const groupName = (params.get('group') || '').replace(/\s+/g, ' ').trim();
 let groupMembers = [];   // 群組頁：成員（依群組裡的順序）
 
@@ -83,7 +89,7 @@ async function api(p, retry) {
     try {
       const res = await fetch(url, { cache: 'no-store', signal: ctl.signal });
       const data = JSON.parse(await res.text());
-      if (data.error) throw new Error(data.error);
+      if (data.error) throw new Error(String(data.error).replace(/^Error:\s*/, ''));
       return data;
     } catch (e) {
       lastErr = e.name === 'AbortError' ? new Error('連線逾時') : e;
@@ -97,6 +103,7 @@ async function api(p, retry) {
 // 寫入一個一個依序送、不重試（完成重試會把日期推兩次）
 let writeQueue = Promise.resolve();
 function write(p) {
+  if (shareToken) p = Object.assign({ k: shareToken }, p);
   const run = writeQueue.then(() => api(p, false));
   writeQueue = run.catch(() => {});
   return run;
@@ -245,7 +252,9 @@ let selected = false;
 
 async function loadPerson() {
   try {
-    const data = await api(groupName ? { action: 'getNoteItems', group: groupName, all: '1' } : { action: 'getNoteItems', name: personName, all: '1' }, true);
+    const data = await api(shareToken ? { action: 'getNoteItems', k: shareToken, all: '1' }
+      : groupName ? { action: 'getNoteItems', group: groupName, all: '1' } : { action: 'getNoteItems', name: personName, all: '1' }, true);
+    if (shareToken) personName = data.name || '';
     items = data.items || [];
     selected = (data.selected || []).indexOf(personName) !== -1;
     if (data.group) {
@@ -257,26 +266,30 @@ async function loadPerson() {
     pos = 0;
     renderPerson();
   } catch (e) {
-    app.innerHTML = '<a class="back" href="person.html">← 名單</a><h1>' + esc(groupName || personName) + '</h1><div class="empty">載入失敗：' + esc(e.message) + '</div>';
+    app.innerHTML = (shareToken ? '' : '<a class="back" href="person.html">← 名單</a>') + '<h1>' + esc(groupName || personName || '🌿 禱告') + '</h1><div class="empty">載入失敗：' + esc(e.message) + '</div>';
   }
 }
 
 function renderPerson() {
   document.title = (groupName ? '👥 為' + groupName : '🌿 為' + personName) + '禱告';
-  app.innerHTML = '<a class="back" href="person.html">← 名單</a>'
+  app.innerHTML = (shareToken ? '' : '<a class="back" href="person.html">← 名單</a>')
     + (groupName
       ? '<h1>👥 為「' + esc(groupName) + '」禱告</h1>'
         + '<div class="sub">' + groupMembers.map(m => '<a href="?name=' + encodeURIComponent(m) + '" style="color:inherit">' + esc(m) + '</a>').join('、')
         + '<br>今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項</div>'
       : '<h1>🌿 為「' + esc(personName) + '」禱告</h1>'
         + '<div class="sub">今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項'
-        + '　<label class="switch" style="display:inline-flex"><input type="checkbox" id="sel"' + (selected ? ' checked' : '') + '> 進 all.html</label></div>')
+        + (shareToken ? '' : '　<label class="switch" style="display:inline-flex"><input type="checkbox" id="sel"' + (selected ? ' checked' : '') + '> 進 all.html</label>'
+          + '　<button class="btn" id="shareBtn" style="padding:4px 12px;font-size:14px">🔗 給本人的連結</button>')
+        + '</div><div id="shareBox"></div>')
     + '<div class="tabs"><button data-tab="today">🙏 今天</button><button data-tab="all">📋 全部事項</button></div>'
     + '<div id="body"></div>';
   app.querySelectorAll('.tabs button').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tab);
     b.addEventListener('click', () => { stopSpeak(); tab = b.dataset.tab; renderPerson(); });
   });
+  const shareBtn = document.getElementById('shareBtn');
+  if (shareBtn) shareBtn.addEventListener('click', () => showShareLink(false));
   const sel = document.getElementById('sel');
   if (sel) sel.addEventListener('change', () => {
     sel.disabled = true;
@@ -286,6 +299,33 @@ function renderPerson() {
       .finally(() => { sel.disabled = false; });
   });
   if (tab === 'today') renderCard(); else renderList();
+}
+
+// 給本人的專屬連結：第一次按會建立代碼；「重設」換新代碼，舊連結立刻失效
+function showShareLink(reset) {
+  const box = document.getElementById('shareBox');
+  box.innerHTML = '<div class="meta" style="text-align:center">產生連結中…</div>';
+  api({ action: 'getNoteItemShareToken', name: personName, reset: reset ? '1' : '' }, !reset)
+    .then(d => {
+      const url = location.origin + location.pathname + '?k=' + encodeURIComponent(d.k);
+      box.innerHTML = '<div class="card" style="padding:14px;margin-bottom:12px">'
+        + '<div class="meta">把這個連結給「' + esc(personName) + '」：只看得到他自己的事項，看不到名單和別人。</div>'
+        + '<input type="text" id="shareUrl" readonly style="margin:8px 0" value="' + esc(url) + '">'
+        + '<div class="row" style="margin-top:0"><button class="big nav" id="copyShare">📋 複製連結</button>'
+        + '<button class="big del" id="resetShare">🔄 重設（舊連結失效）</button></div></div>';
+      document.getElementById('copyShare').addEventListener('click', async () => {
+        const input = document.getElementById('shareUrl');
+        let ok = false;
+        try { await navigator.clipboard.writeText(url); ok = true; } catch (e) {
+          input.select();
+          try { ok = document.execCommand('copy'); } catch (e2) {}
+        }
+        showStatus(ok ? '已複製連結' : '請長按連結自己複製', !ok);
+      });
+      bindDoubleTap(document.getElementById('resetShare'), '再按一次重設', () => showShareLink(true));
+      if (reset) showStatus('已換新連結，舊的連結不能再用了');
+    })
+    .catch(e => { box.innerHTML = ''; showStatus('產生連結失敗：' + e.message, true); });
 }
 
 function cycleSelectHtml(value) {
@@ -471,7 +511,11 @@ async function startSpeak() {
   stopSpeak(true);
 }
 
-if (personName || groupName) loadPerson(); else renderPeople();
+if (shareToken) loadPerson();
+else if (!isAdmin) {
+  app.innerHTML = '<h1>🌿 個人禱告頁</h1><div class="empty">這個頁面需要專屬連結才能打開。<br>請跟分享給你的人要你的個人禱告連結。</div>';
+}
+else if (personName || groupName) loadPerson(); else renderPeople();
 </script>
 </body>
 </html>
