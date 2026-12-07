@@ -351,3 +351,11 @@ all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片�
 ### person.html 群組（2026-12-07）
 
 幾個人合成一個群組一起禱告：名單頁上方「👥 群組」→「＋ 建立群組」，輸入群組名、在下面名單勾「選入群組」，「💾 儲存群組」；每個群組有「✏️ 編輯」（改名、增減成員）和 🗑（點兩下刪除，只刪群組、不動成員的事項）。打開 `person.html?group=群組名`＝群組頁：成員今天到期的事項合成同一疊卡片（隨機順序），卡片旁標示是誰的（點名字進他的個人頁），「全部事項」每條前面標姓名，「＋ 新增」先選要加給哪位成員。完成／改文字／改週期／刪除跟個人頁一樣，各自寫回那個人的備註與「代禱事項」分頁；群組頁沒有「進 all.html」勾選（到個人頁或名單頁設）。群組存 dg-network 文件屬性 `NOTE_ITEM_GROUPS`（`[{name, members}]`），action `getNoteItemGroups`／`saveNoteItemGroup`（`group`、`members` JSON、`oldName`）／`deleteNoteItemGroup`，`getNoteItems&group=` 回成員的事項；改姓名時群組成員跟著改。
+
+### person.html 給本人的專屬連結（2026-12-07）
+
+把個人頁給本人（例如李淼星）自己禱告時，不能讓他看到名單或別人的事項：
+- 管理者在 `?name=` 個人頁按「🔗 給本人的連結」→ 產生 `person.html?k=代碼`（`getNoteItemShareToken`，每人一組 20 字隨機代碼，存 dg-network 文件屬性 `NOTE_ITEM_SHARE_TOKENS` `{姓名: 代碼}`；改姓名時跟著改），可「📋 複製連結」、「🔄 重設」（點兩下，換新代碼、舊連結立刻失效）。
+- `?k=` 頁只有這個人的事項：沒有「← 名單」、沒有「進 all.html」、沒有分享鈕；完成／改文字／改週期／刪除／新增照常。後端 `handleNoteItemApi_` 看到 `k` 就把姓名換成代碼對應的人，且只允許 `getNoteItems`／`addNoteItem`／`completeNoteItem`／`setNoteItemCycle`／`renameNoteItem`／`deleteNoteItem`（名單、群組、進 all.html 等一律拒絕）。
+- 名單頁、`?name=`、`?group=` 只在開過 all.html 的裝置能用（all.html 載入時設 localStorage `personHtml_admin=1`）；其他裝置打開只看到「需要專屬連結」。
+- 限制：這是擋一般使用者，不是真的登入保護——dg-network 的 API 本來就是公開網址（all.html 的 `getAllItems` 等也一樣），懂技術的人直接打 API 仍可讀到資料。
