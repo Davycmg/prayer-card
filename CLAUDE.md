@@ -178,6 +178,12 @@ all.html（GitHub Pages）的「🔊 開始朗讀」也改用 Gemini TTS Zephyr�
 
 **聲音改成 Gacrux（2026-11-18）**：使用者聽過 Google Cloud 大陸版 8 種聲音後選 Gacrux（成熟、播音員感）。前端常數 `TTS_VOICE`（all.html／AllCard.html 各一份）送 `voice` 給後端，IndexedDB／記憶體快取的 key 是「聲音|文字」，換聲音後舊聲音的快取不會再用到；後端預設 `ZEPHYR_VOICE_NAME` 也改成 Gacrux。程式裡的 Zephyr 字樣（函式名、`Zephyr朗讀.js`）是沿用舊名，實際聲音以 `TTS_VOICE` 為準。
 
+## all.html LINE 任務重要性 A／B／C（2026-12-07，`LINE重要性.gs`）
+
+LINE 任務（💬）用 Claude Haiku（`claude-haiku-5-5`，effort `low`，structured outputs JSON）判斷重要性：A＝要本人回覆／有時效／健康急難／一對一求助代禱；B＝一般往來、資訊通知；C＝廣告、轉傳、群組閒聊、自動通知。後端 action `getLinelogImportance`：抓預設清單的 LINE 任務，跟試算表分頁「LINE重要性」（第一次自動建立；taskId、標題＋備註雜湊、等級、理由）比對，只有新任務或內容變了（收到新訊息）才送 Haiku，25 則一個請求、`UrlFetchApp.fetchAll` 同時送；已完成的從分頁拿掉。用 `AI整理.gs` 同一把 `CLAUDE_API_KEY`（`buildClaudeRequest_`／`parseClaudeResponse_` 共用；Haiku 沒有伺服器端 fallback）。公開網址的保護：每天最多 200 個請求、一次最多分 300 則。
+
+前端：等級先用 localStorage `allHtml_lineImportance`（上次的結果），待辦載入時另外打 `getLinelogImportance`（90 秒逾時、不重試，不擋卡片載入），回來有變化且還停在第一項、沒在朗讀就重排。隨機排序時 `orderLineItemsByDate()` 照舊交替：第 1、3、5…個 LINE 位置取「A 全部→B→C，同級裡最新訊息較早的先」剩下最前面的，第 2、4、6…個從剩下的完全隨機。還沒分級的當 B。卡片右上顯示「重要性 A・理由」（紅／橘／灰）。後端靠 workflow 自動發布（`script.external_request` 授權已在 AI整理時做過）。
+
 ## all.html 網絡禱告「📋 輸出到 Tasks」「🎲 抉擇」（2026-11-16）
 
 網絡卡片（`source === 'network'`）在「匯出到表單回覆1」下方多一排兩顆按鈕：「📋 輸出到 Tasks」（按兩下確認）把姓名加前綴 `1`（跟多方禱告「複製到 Tasks」一樣，`1` 後面沒有空格）當標題、備註框內容當 notes，複製到 Google Tasks 預設清單；只複製，網絡那邊的項目不完成、不刪除。後端是禱告卡的新 action `copyTextToTasks`（`title`、`note`，任務由禱告卡專案建立，之後改得動），不重試（避免重複建任務），**要手動發布新版本才生效**。「🎲 抉擇」純前端 50-50 抽「✅ 輸出／❌ 不輸出」，只顯示結果，換項目就清掉。
@@ -242,7 +248,7 @@ Google Tasks API 一次最多回 100 筆，`getTodayTasksList`／`getDrawState` 
 
 備註可編輯的卡片（目前是網絡禱告）在備註欄下面多一排七顆小按鈕：醫治、平安、和樂、富足、赦免、永生、聖靈（滿福寶七重祝福的縮寫，同一行並排）。按鈕顯示兩個字，點一下把完整四個字（病得醫治、心靈平安、家庭和樂、凡事富足、罪得赦免、得著永生、聖靈充滿）加到備註**最前面**（後面接「、」，所以後點的排在前面），備註已有這四個字的按鈕會反白，再點一下就拿掉；改完走一般備註自動儲存（可在操作歷程復原）。純前端，merge 進 main 就生效。
 
-## all.html LINE 任務隨機排序：早發來的優先（2026-11-27）
+## all.html LINE 任務隨機排序：早發來的優先（2026-11-27；2026-12-07 起先依重要性 A→B→C，見上方）
 
 「隨機排序」開著時，LINE 任務（`isLinelogTask`）先跟大家一起洗牌，再由 `orderLineItemsByDate()` 只重排 LINE 任務佔的位置：依備註裡最後（最新）一則 `MM-dd HH:mm` 的日期由舊到新（使用者指定用最新訊息，不是最早那則）（沒有年份，比今天晚的當成去年；找不到日期排最後），同一天的維持洗牌後的隨機順序。**2026-12-01 改成交替**：第 1、3、5…個 LINE 位置照上面的日期規則取剩下最早的，第 2、4、6…個位置從剩下的 LINE 任務完全隨機抽一則。其他來源的位置不動，所以「全部」篩選時 LINE 仍跟其他來源交錯。純前端，merge 進 main 就生效。
 

@@ -24,21 +24,27 @@ const AI_TIDY_SYSTEM = [
   '只輸出整理後的文字本身，不要任何前言、說明或引號。'
 ].join('\n');
 
-function callClaude_(payload) {
+// 組 Claude API 請求（UrlFetchApp.fetch／fetchAll 都能用）。
+// useFallback：安全分類器擋下時由伺服器自動改用其他模型重試（Haiku 沒有這個功能，傳 false）
+function buildClaudeRequest_(payload, useFallback) {
   const apiKey = PropertiesService.getScriptProperties().getProperty('CLAUDE_API_KEY');
   if (!apiKey) throw new Error('還沒設定 Claude API key（指令碼屬性 CLAUDE_API_KEY）');
-  const resp = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+  const headers = { 'x-api-key': apiKey, 'anthropic-version': '2026-10-21' };
+  if (useFallback) {
+    headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+    payload = Object.assign({ fallbacks: 'default' }, payload);
+  }
+  return {
+    url: 'https://api.anthropic.com/v1/messages',
     method: 'post',
     contentType: 'application/json',
-    headers: {
-      'x-api-key': apiKey,
-      'anthropic-version': '2026-10-21',
-      // 安全分類器擋下時由伺服器自動改用其他模型重試
-      'anthropic-beta': 'server-side-fallback-2026-07-01'
-    },
-    payload: JSON.stringify(Object.assign({ fallbacks: 'default' }, payload)),
+    headers: headers,
+    payload: JSON.stringify(payload),
     muteHttpExceptions: true
-  });
+  };
+}
+
+function parseClaudeResponse_(resp) {
   const code = resp.getResponseCode();
   let data;
   try { data = JSON.parse(resp.getContentText()); } catch (e) { data = {}; }
@@ -50,6 +56,13 @@ function callClaude_(payload) {
     throw new Error('Claude API 錯誤 ' + code + '：' + msg);
   }
   return data;
+}
+
+function callClaude_(payload) {
+  const req = buildClaudeRequest_(payload, true);
+  const url = req.url;
+  delete req.url;
+  return parseClaudeResponse_(UrlFetchApp.fetch(url, req));
 }
 
 function aiTidyText(text) {

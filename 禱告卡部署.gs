@@ -1183,6 +1183,9 @@ function doGet(e) {
       case 'aiTidyText':
         result = aiTidyText(e.parameter.text);
         break;
+      case 'getLinelogImportance':
+        result = getLinelogImportance();
+        break;
       case 'checkClaudeCredit':
         result = checkClaudeCredit();
         break;

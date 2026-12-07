@@ -58,6 +58,9 @@
   .habit-when.today { background: #3d9e5a; }
   .habit-when.future { background: #8a6bb0; }
   .habit-when.bible { background: #7a6a3a; }
+  .habit-when.lineA { background: #c0392b; }
+  .habit-when.lineB { background: #d68910; }
+  .habit-when.lineC { background: #7f8c8d; }
   .card {
     width: 100%;
     max-width: 480px;
@@ -1716,6 +1719,7 @@ function loadAll() {
   });
   loadSource(generation, 'multi', '多方', apiCallWithRetry(MULTI_API_URL, { action: 'getInitData' }));
   loadSource(generation, 'task', '待辦', apiCallWithRetry(MULTI_API_URL, { action: 'getTodayTasksList' }));
+  loadLineImportance(generation);
   loadSource(generation, 'bible', '經文', loadBibleToday());
   tasksAllListsForDup = [];
   loadTasksAllListsForDup(generation);
@@ -1737,7 +1741,9 @@ function shuffleItems(items) {
   orderLineItemsByDate(items);
 }
 
-// LINE 任務隨機排序時：一則照日期規則（最新訊息比較早的排前面，同一天的仍隨機）、一則完全隨機，交替（2026-11-27／12-01）。
+// LINE 任務隨機排序時：一則照「重要性＋日期」規則、一則完全隨機，交替（2026-11-27／12-01／12-07）。
+// 重要性 A／B／C 由後端 getLinelogImportance 用 Claude Haiku 判斷（2026-12-07），還沒分級的當 B；
+// 規則那一條：A 全部排完才輪到 B、再來 C，同一級裡最新訊息比較早的排前面（同一天的仍隨機）。
 // 日期取備註裡最後（最新）一則「MM-dd HH:mm」（linelog 寫入格式，沒有年份：比今天晚的當成去年）。
 // 只重排 LINE 任務佔的位置，其他來源的項目位置不動（「全部」篩選時仍跟其他來源隨機交錯）。
 function lineFirstDayKey(item) {
@@ -1753,15 +1759,40 @@ function lineFirstDayKey(item) {
   });
   return latest === null ? '9' : latest; // 找不到日期的排最後
 }
+// { taskId: { g: 'A'|'B'|'C', r: '理由' } }：先用這台裝置上次存的，後端分級回來再更新
+let lineImportance = {};
+try { lineImportance = JSON.parse(localStorage.getItem('allHtml_lineImportance') || '{}') || {}; } catch (e) { lineImportance = {}; }
+function lineGradeOf(item) {
+  const info = lineImportance[item.id];
+  return info && /^[ABC]$/.test(info.g) ? info.g : 'B';
+}
+// 待辦載完後另外打（Haiku 分級新訊息要幾秒～十幾秒，不擋卡片載入）
+function loadLineImportance(generation) {
+  // 第一次要分一百多則，可能要幾十秒：逾時放寬到 90 秒、不重試（重試會重複花 API 費用）
+  apiCall(MULTI_API_URL, { action: 'getLinelogImportance' }, 90000)
+    .then(data => {
+      if (generation !== loadGeneration) return;
+      const fresh = data.grades || {};
+      const changed = JSON.stringify(fresh) !== JSON.stringify(lineImportance);
+      lineImportance = fresh;
+      try { localStorage.setItem('allHtml_lineImportance', JSON.stringify(fresh)); } catch (e) {}
+      if (data.error) console.warn('LINE 重要性分級：' + data.error);
+      if (!changed) return;
+      // 還停在第一項、沒在朗讀才重排（跟其他來源載入完成時一樣），否則下次重排才用新等級
+      if (cachePos === 0 && !autoPlayActive && el.randomOrderToggle.checked) applyFilter();
+      else renderHabitWhen(currentItem());
+    })
+    .catch(err => console.warn('LINE 重要性分級載入失敗：' + err.message));
+}
 function orderLineItemsByDate(items) {
   const slots = [];
   items.forEach((it, i) => { if (isLinelogTask(it)) slots.push(i); });
   if (slots.length < 2) return;
   // items 已經洗過牌，穩定排序後同一天的維持隨機順序
-  const lines = slots.map(i => ({ it: items[i], key: lineFirstDayKey(items[i]) }));
+  const lines = slots.map(i => ({ it: items[i], key: lineGradeOf(items[i]) + lineFirstDayKey(items[i]) }));
   lines.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  // 交替（2026-12-01）：第 1、3、5…個 LINE 位置照日期規則取剩下最早的，
-  // 第 2、4、6…個位置從剩下的完全隨機抽一則
+  // 交替（2026-12-01）：第 1、3、5…個 LINE 位置照「等級→日期」規則取剩下最前面的，
+  // 第 2、4、6…個位置從剩下的完全隨機抽一則（不管等級）
   slots.forEach((pos, k) => {
     const pick = k % 2 === 0 ? 0 : Math.floor(Math.random() * lines.length);
     items[pos] = lines.splice(pick, 1)[0].it;
@@ -2115,6 +2146,15 @@ function renderHabitWhen(item) {
     return;
   }
   el.habitWhen.removeAttribute('title');
+  if (item && isLinelogTask(item)) {
+    const info = lineImportance[item.id];
+    if (!info) { el.habitWhen.style.display = 'none'; return; }
+    el.habitWhen.className = 'habit-when line' + info.g;
+    el.habitWhen.textContent = '重要性 ' + info.g + (info.r ? '・' + info.r : '');
+    el.habitWhen.title = 'Claude Haiku 判斷的重要性（A 最重要）';
+    el.habitWhen.style.display = 'inline-block';
+    return;
+  }
   if (!item || item.source !== 'habit') {
     el.habitWhen.style.display = 'none';
     return;
