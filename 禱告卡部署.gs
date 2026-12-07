@@ -1171,6 +1171,9 @@ function doGet(e) {
       case 'removeHighlightEntry':
         result = updateHighlightEntry(e.parameter.kind, e.parameter.index, e.parameter.expect, '');
         break;
+      case 'moveHighlightEntry':
+        result = moveHighlightEntry(e.parameter.kind, e.parameter.expect);
+        break;
       case 'mergeLinelogTasks':
         result = mergeLinelogTasks();
         break;
@@ -1987,6 +1990,41 @@ function updateHighlightEntry(kind, index, expect, value) {
     settings[key] = arr;
     props.setProperty(HIGHLIGHT_SETTINGS_PROP_KEY, JSON.stringify(settings));
     return { success: true, index: i, oldValue: oldValue };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * all.html Highlight 卡片「移到候選區／移到 Highlight」（2026-12-07）：kind 是目前所在（item／cand），
+ * 從那邊拿掉、加到另一邊最後面（另一邊已有同文字就只拿掉；滿了丟錯）。復原＝用另一邊的 kind 再搬一次。
+ */
+function moveHighlightEntry(kind, expect) {
+  const fromKey = kind === 'item' ? 'items' : kind === 'cand' ? 'candidates' : '';
+  if (!fromKey) throw new Error('kind 錯誤');
+  const toKey = fromKey === 'items' ? 'candidates' : 'items';
+  const toMax = toKey === 'items' ? HIGHLIGHT_MAX_ITEMS : HIGHLIGHT_MAX_CANDIDATES;
+  const want = String(expect || '').trim();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const props = PropertiesService.getDocumentProperties();
+    const raw = props.getProperty(HIGHLIGHT_SETTINGS_PROP_KEY);
+    const settings = raw ? JSON.parse(raw) : { googleTask: true, items: [], candidates: [], minutes: 25 };
+    const from = compactHighlightList_(settings[fromKey]);
+    const to = compactHighlightList_(settings[toKey]);
+    const i = from.indexOf(want);
+    if (i === -1) throw new Error('找不到「' + want + '」，可能已在首頁改過，請重新整理');
+    const already = to.indexOf(want) !== -1;
+    if (!already && to.length >= toMax) {
+      throw new Error((toKey === 'items' ? 'Highlight' : '候選區') + ' 已經滿了（' + toMax + ' 格），請先清掉一格');
+    }
+    from.splice(i, 1);
+    if (!already) to.push(want.slice(0, HIGHLIGHT_CANDIDATE_MAX_CHARS));
+    settings[fromKey] = from;
+    settings[toKey] = to;
+    props.setProperty(HIGHLIGHT_SETTINGS_PROP_KEY, JSON.stringify(settings));
+    return { success: true, toKind: toKey === 'items' ? 'item' : 'cand', already: already, index: to.indexOf(want) };
   } finally {
     lock.releaseLock();
   }

@@ -102,6 +102,8 @@ Highlight／候選區自動補位（2026-12-07）：清單不留空格，刪掉�
 
 all.html「⭐ Highlight」來源（2026-12-07）：篩選列最後一顆，把 Highlight（第 1 格 Google Task 不算）與候選區每一格當一張卡片（標示「⭐ Highlight」或「📝 Highlight 候選區」），**沒有週期**。後端 `getHighlightEntries`；改文字＝`updateHighlightEntry`（`kind` item／cand、`index`、`expect` 舊文字，對不上改找同文字）、刪除＝`removeHighlightEntry`（拿掉後往前補位），都進操作歷程可復原（刪除的復原是插回原位置）。「完成」＝今天先不看，只記這台裝置 localStorage `allHtml_highlightDone`，隔天又出現。這種卡片不顯示「⭐ 進入 Highlight 候選區」。後端靠 workflow 自動發布。
 
+Highlight 卡片的搬移／輸出（2026-12-07）：卡片下方一排按鈕——Highlight 卡片「📝 移到候選區」、候選區卡片「⭐ 移到 Highlight」（後端 `moveHighlightEntry`：從原本那邊拿掉、加到另一邊最後面，另一邊已有同文字就只拿掉，滿了回錯誤；進操作歷程可復原＝搬回去）；「📤 輸出到 PUSH 並刪除」（點兩下確認）＝打 `addItem` 新增到「表單回覆 1」（週期固定每月、沒有標籤／備註），成功後再 `removeHighlightEntry` 從 Highlight／候選區刪掉；新增那一列沒有復原，刪除可以在操作歷程復原。
+
 ## 日曆記錄的長度上限（隨機抽待辦任務／Highlight）
 
 「隨機抽待辦任務」是用下一次點擊的時間回填上一筆的結束時間，所以隔夜才再抽會產生跨夜的行程。`DRAW_TASK_MAX_DURATION_MINUTES`（`禱告卡部署.gs`，預設 60 分鐘）限制一筆最長只記到「開始 + 60 分鐘」；Highlight 則最多記到「預計結束 + 60 分鐘」。
