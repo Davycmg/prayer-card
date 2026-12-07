@@ -52,7 +52,8 @@
 <script>
 // 🌿 個人禱告頁（2026-12-06）：dg-network 網絡禱告的「備註」依換行拆成的事項（後端 dg-network 代禱事項.js）。
 //   person.html?name=王銓興 → 這個人自己的事項卡片（今天到期的翻頁禱告、全部事項清單、新增事項）
-//   person.html            → 名單：每個人的事項數，勾選誰的事項要進 all.html（沒勾的只在這裡禱告）
+//   person.html            → 名單：每個人的事項數，勾選誰的事項要進 all.html（沒勾的只在這裡禱告）；群組的建立／編輯
+//   person.html?group=小組 → 群組頁（2026-12-07）：群組成員的事項合在一起禱告，卡片標示是誰的事項
 // 跟 all.html「🌿 事項」用同一份資料：完成、改文字、改週期、刪除都是同一套 action，備註會跟著改。
 const API_URL = 'https://script.google.com/macros/s/AKfycbxVIblgOu-oH0viw2Poowfda4a_feDaySi0bU5IQzVC_IDbKIm0oOEDhoVaqfmQuBfe/exec';
 const CYCLES = ['每天','每兩天','每三天','每四天','每五天','每週','每兩週','每月','每兩個月','每季','每半年','每年'];
@@ -60,6 +61,8 @@ const app = document.getElementById('app');
 const statusEl = document.getElementById('status');
 const params = new URLSearchParams(location.search);
 const personName = (params.get('name') || '').replace(/\s+/g, ' ').trim();
+const groupName = (params.get('group') || '').replace(/\s+/g, ' ').trim();
+let groupMembers = [];   // 群組頁：成員（依群組裡的順序）
 
 function esc(s) { return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 let statusTimer = null;
@@ -103,24 +106,101 @@ function write(p) {
 async function renderPeople() {
   document.title = '🌿 個人禱告頁｜名單';
   app.innerHTML = '<h1>🌿 個人禱告頁</h1><div class="sub">網絡禱告的備註，一行一個事項。勾選的人，事項才會進 all.html</div>'
+    + '<div id="groups"></div>'
+    + '<div id="editor"></div>'
     + '<input type="text" id="q" placeholder="搜尋姓名"><div id="list" style="margin-top:12px"><div class="empty">載入中…</div></div>';
   let data;
   try { data = await api({ action: 'getNoteItemPeople' }, true); }
   catch (e) { document.getElementById('list').innerHTML = '<div class="empty">載入失敗：' + esc(e.message) + '</div>'; return; }
   const people = (data.people || []).filter(p => p.total > 0);
+  const byName = {};
+  people.forEach(p => { byName[p.name] = p; });
+  let groups = data.groups || [];
+  // 群組編輯中：{ oldName, name, members: Set }；null＝沒在編輯
+  let editing = null;
   const listEl = document.getElementById('list');
+
+  const drawGroups = () => {
+    const box = document.getElementById('groups');
+    box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;margin:4px 0 8px">'
+      + '<b style="font-size:18px">👥 群組</b><button class="btn" id="newGroup">＋ 建立群組</button></div>'
+      + (groups.length ? '' : '<div class="meta" style="margin-bottom:10px">還沒有群組。按「建立群組」，勾選幾個人、取個名字，就能一起禱告。</div>');
+    groups.forEach(g => {
+      const due = g.members.reduce((n, m) => n + (byName[m] ? byName[m].due : 0), 0);
+      const div = document.createElement('div');
+      div.className = 'list-item person';
+      div.innerHTML = '<div class="main"><a href="?group=' + encodeURIComponent(g.name) + '">👥 ' + esc(g.name) + '</a>'
+        + '<div class="meta">' + g.members.map(esc).join('、') + '・今天 ' + due + ' 項</div></div>'
+        + '<button class="btn" data-act="edit">✏️ 編輯</button><button class="btn del" data-act="del" style="border-radius:12px">🗑</button>';
+      div.querySelector('[data-act=edit]').addEventListener('click', () => startEdit(g));
+      bindDoubleTap(div.querySelector('[data-act=del]'), '再按一次', () => {
+        write({ action: 'deleteNoteItemGroup', group: g.name })
+          .then(() => { groups = groups.filter(x => x !== g); drawGroups(); showStatus('已刪除群組「' + g.name + '」（成員的事項不受影響）'); })
+          .catch(e => showStatus('刪除失敗：' + e.message, true));
+      });
+      box.appendChild(div);
+    });
+    document.getElementById('newGroup').addEventListener('click', () => startEdit(null));
+  };
+
+  const startEdit = (g) => {
+    editing = { oldName: g ? g.name : '', name: g ? g.name : '', members: new Set(g ? g.members : []) };
+    drawEditor();
+    draw();
+    document.getElementById('editor').scrollIntoView({ behavior: 'smooth' });
+  };
+  const drawEditor = () => {
+    const box = document.getElementById('editor');
+    if (!editing) { box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="card" style="margin:8px 0 12px;padding:14px">'
+      + '<b>' + (editing.oldName ? '✏️ 編輯群組' : '＋ 建立群組') + '</b>'
+      + '<input type="text" id="gname" placeholder="群組名稱（例如：小組、家人）" style="margin-top:8px" value="' + esc(editing.name) + '">'
+      + '<div class="meta" id="gmembers" style="margin-top:8px"></div>'
+      + '<div class="meta">在下面名單勾「選入群組」，順序就是禱告時的順序</div>'
+      + '<div class="row"><button class="big complete" id="gsave">💾 儲存群組</button><button class="big nav" id="gcancel">取消</button></div></div>';
+    const showMembers = () => {
+      document.getElementById('gmembers').textContent = editing.members.size
+        ? '已選 ' + editing.members.size + ' 人：' + [...editing.members].join('、') : '還沒選人';
+    };
+    showMembers();
+    editing.showMembers = showMembers;
+    document.getElementById('gname').addEventListener('input', e => { editing.name = e.target.value; });
+    document.getElementById('gcancel').addEventListener('click', () => { editing = null; drawEditor(); draw(); });
+    document.getElementById('gsave').addEventListener('click', () => {
+      const name = editing.name.replace(/\s+/g, ' ').trim();
+      if (!name) { showStatus('請輸入群組名稱', true); return; }
+      if (!editing.members.size) { showStatus('至少要選一個人', true); return; }
+      const btn = document.getElementById('gsave');
+      btn.disabled = true;
+      write({ action: 'saveNoteItemGroup', group: name, oldName: editing.oldName, members: JSON.stringify([...editing.members]) })
+        .then(d => { groups = d.groups || groups; editing = null; drawEditor(); drawGroups(); draw(); showStatus('已儲存群組「' + name + '」'); })
+        .catch(e => { btn.disabled = false; showStatus('儲存失敗：' + e.message, true); });
+    });
+  };
+
   const draw = () => {
     const q = document.getElementById('q').value.trim();
     const shown = people.filter(p => !q || p.name.indexOf(q) !== -1);
-    shown.sort((a, b) => (b.selected - a.selected) || (b.due - a.due));
+    if (editing) shown.sort((a, b) => (editing.members.has(b.name) - editing.members.has(a.name)) || (b.due - a.due));
+    else shown.sort((a, b) => (b.selected - a.selected) || (b.due - a.due));
     listEl.innerHTML = shown.length ? '' : '<div class="empty">沒有符合的人（備註是空的不列）</div>';
     shown.forEach(p => {
       const div = document.createElement('div');
       div.className = 'list-item person';
       div.innerHTML = '<div class="main"><a href="?name=' + encodeURIComponent(p.name) + '">' + esc(p.name) + '</a>'
         + '<div class="meta">' + p.total + ' 個事項・今天 ' + p.due + ' 項・' + esc(p.cycle || '未設週期') + '</div></div>'
-        + '<label class="switch"><input type="checkbox"' + (p.selected ? ' checked' : '') + '> 進 all.html</label>';
+        + (editing
+          ? '<label class="switch" style="color:var(--green);font-weight:bold"><input type="checkbox"' + (editing.members.has(p.name) ? ' checked' : '') + '> 選入群組</label>'
+          : '<label class="switch"><input type="checkbox"' + (p.selected ? ' checked' : '') + '> 進 all.html</label>');
       const cb = div.querySelector('input');
+      if (editing) {
+        cb.addEventListener('change', () => {
+          if (cb.checked) editing.members.add(p.name); else editing.members.delete(p.name);
+          editing.showMembers();
+        });
+        listEl.appendChild(div);
+        return;
+      }
       cb.addEventListener('change', () => {
         cb.disabled = true;
         write({ action: 'setNoteItemSelected', name: p.name, on: cb.checked ? '1' : '0' })
@@ -132,7 +212,28 @@ async function renderPeople() {
     });
   };
   document.getElementById('q').addEventListener('input', draw);
+  drawGroups();
   draw();
+}
+
+// 點兩下（2.5 秒內）才執行
+function bindDoubleTap(btn, armText, fn) {
+  let armed = false, timer = null;
+  const orig = btn.textContent;
+  btn.addEventListener('click', () => {
+    if (!armed) {
+      armed = true;
+      btn.classList.add('armed');
+      btn.textContent = armText;
+      timer = setTimeout(() => { armed = false; btn.classList.remove('armed'); btn.textContent = orig; }, 2500);
+      return;
+    }
+    clearTimeout(timer);
+    armed = false;
+    btn.classList.remove('armed');
+    btn.textContent = orig;
+    fn();
+  });
 }
 
 // ===== 個人頁 =====
@@ -144,24 +245,32 @@ let selected = false;
 
 async function loadPerson() {
   try {
-    const data = await api({ action: 'getNoteItems', name: personName, all: '1' }, true);
+    const data = await api(groupName ? { action: 'getNoteItems', group: groupName, all: '1' } : { action: 'getNoteItems', name: personName, all: '1' }, true);
     items = data.items || [];
     selected = (data.selected || []).indexOf(personName) !== -1;
+    if (data.group) {
+      groupMembers = data.group.members;
+      if (data.group.missing && data.group.missing.length) showStatus('找不到：' + data.group.missing.join('、') + '（可能已被刪除或改名）', true);
+    }
     dueItems = items.filter(it => it.due);
     for (let i = dueItems.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [dueItems[i], dueItems[j]] = [dueItems[j], dueItems[i]]; }
     pos = 0;
     renderPerson();
   } catch (e) {
-    app.innerHTML = '<a class="back" href="person.html">← 名單</a><h1>' + esc(personName) + '</h1><div class="empty">載入失敗：' + esc(e.message) + '</div>';
+    app.innerHTML = '<a class="back" href="person.html">← 名單</a><h1>' + esc(groupName || personName) + '</h1><div class="empty">載入失敗：' + esc(e.message) + '</div>';
   }
 }
 
 function renderPerson() {
-  document.title = '🌿 為' + personName + '禱告';
+  document.title = (groupName ? '👥 為' + groupName : '🌿 為' + personName) + '禱告';
   app.innerHTML = '<a class="back" href="person.html">← 名單</a>'
-    + '<h1>🌿 為「' + esc(personName) + '」禱告</h1>'
-    + '<div class="sub">今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項'
-    + '　<label class="switch" style="display:inline-flex"><input type="checkbox" id="sel"' + (selected ? ' checked' : '') + '> 進 all.html</label></div>'
+    + (groupName
+      ? '<h1>👥 為「' + esc(groupName) + '」禱告</h1>'
+        + '<div class="sub">' + groupMembers.map(m => '<a href="?name=' + encodeURIComponent(m) + '" style="color:inherit">' + esc(m) + '</a>').join('、')
+        + '<br>今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項</div>'
+      : '<h1>🌿 為「' + esc(personName) + '」禱告</h1>'
+        + '<div class="sub">今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項'
+        + '　<label class="switch" style="display:inline-flex"><input type="checkbox" id="sel"' + (selected ? ' checked' : '') + '> 進 all.html</label></div>')
     + '<div class="tabs"><button data-tab="today">🙏 今天</button><button data-tab="all">📋 全部事項</button></div>'
     + '<div id="body"></div>';
   app.querySelectorAll('.tabs button').forEach(b => {
@@ -169,7 +278,7 @@ function renderPerson() {
     b.addEventListener('click', () => { stopSpeak(); tab = b.dataset.tab; renderPerson(); });
   });
   const sel = document.getElementById('sel');
-  sel.addEventListener('change', () => {
+  if (sel) sel.addEventListener('change', () => {
     sel.disabled = true;
     write({ action: 'setNoteItemSelected', name: personName, on: sel.checked ? '1' : '0' })
       .then(() => { selected = sel.checked; showStatus(sel.checked ? '事項已進 all.html' : '事項已移出 all.html（只在這裡禱告）'); })
@@ -195,8 +304,9 @@ function renderCard() {
   const it = dueItems[pos];
   body.innerHTML = '<div class="card">'
     + '<span class="badge">第 ' + (pos + 1) + ' 項 / 共 ' + dueItems.length + ' 項</span>'
+    + (groupName ? ' <a class="badge" style="background:#3d4a5c;text-decoration:none" href="?name=' + encodeURIComponent(it.name) + '">' + esc(it.name) + '</a>' : '')
     + '<textarea id="text" rows="3">' + esc(it.text) + '</textarea>'
-    + '<label class="small">週期' + (it.ownCycle ? '' : '（沿用' + esc(personName) + '的週期）') + '</label>' + cycleSelectHtml(it.cycle)
+    + '<label class="small">週期' + (it.ownCycle ? '' : '（沿用' + esc(it.name) + '的週期）') + '</label>' + cycleSelectHtml(it.cycle)
     + '<div class="meta">' + (it.lastDate ? '上次禱告 ' + esc(it.lastDate) : '還沒禱告過') + '</div>'
     + '<div class="row"><button class="big complete" id="done">✅ 完成</button></div>'
     + '<div class="row"><button class="big nav" id="prev">◀ 上一項</button><button class="big nav" id="next">下一項 ▶</button></div>'
@@ -222,7 +332,7 @@ function renderList() {
     const div = document.createElement('div');
     div.className = 'list-item' + (it.due ? ' due' : '');
     div.innerHTML = '<div class="main"><textarea rows="1" style="font-size:18px;margin:0">' + esc(it.text) + '</textarea>'
-      + '<div class="meta">' + esc(it.cycle || '未設週期') + '・' + (it.due ? '今天要禱告' : '下次 ' + esc(it.nextDate)) + '</div></div>'
+      + '<div class="meta">' + (groupName ? esc(it.name) + '・' : '') + esc(it.cycle || '未設週期') + '・' + (it.due ? '今天要禱告' : '下次 ' + esc(it.nextDate)) + '</div></div>'
       + '<button class="btn del" style="border-radius:12px">🗑</button>';
     bindTextEdit(it, div.querySelector('textarea'));
     bindDelete(div.querySelector('button'), it);
@@ -231,19 +341,25 @@ function renderList() {
 }
 
 function addBoxHtml() {
-  return '<div class="add"><input type="text" id="newItem" placeholder="新增事項（會加在備註最後一行）"><button class="btn" id="addBtn">＋ 新增</button></div>';
+  // 群組頁：先選要加給誰
+  const who = groupName
+    ? '<select id="newWho" style="flex:0 0 auto;width:auto">' + groupMembers.map(m => '<option>' + esc(m) + '</option>').join('') + '</select>'
+    : '';
+  return '<div class="add">' + who + '<input type="text" id="newItem" placeholder="新增事項（會加在備註最後一行）"><button class="btn" id="addBtn">＋ 新增</button></div>';
 }
 function bindAdd() {
   const input = document.getElementById('newItem');
   const go = () => {
     const text = input.value.replace(/\s+/g, ' ').trim();
     if (!text) return;
-    if (items.some(it => it.text === text)) { showStatus('已經有這個事項了', true); return; }
+    const who = groupName ? document.getElementById('newWho').value : personName;
+    if (items.some(it => it.name === who && it.text === text)) { showStatus('已經有這個事項了', true); return; }
     input.value = '';
     showStatus('新增中…');
-    write({ action: 'addNoteItem', name: personName, text })
+    write({ action: 'addNoteItem', name: who, text })
       .then(() => {
-        const it = { name: personName, text, cycle: items[0] ? items[0].personCycle : '', ownCycle: false, due: true, lastDate: '' };
+        const same = items.find(x => x.name === who);
+        const it = { name: who, text, cycle: same ? same.personCycle : '', personCycle: same ? same.personCycle : '', ownCycle: false, due: true, lastDate: '' };
         items.push(it);
         dueItems.push(it);
         showStatus('已新增');
@@ -264,7 +380,7 @@ function bindTextEdit(it, ta) {
     if (!value || value === it.text) return;
     const old = it.text;
     it.text = value;
-    write({ action: 'renameNoteItem', name: personName, text: old, value })
+    write({ action: 'renameNoteItem', name: it.name, text: old, value })
       .then(() => showStatus('已儲存'))
       .catch(e => { it.text = old; showStatus('儲存失敗：' + e.message, true); });
   };
@@ -277,7 +393,7 @@ function changeCycle(it, value) {
   const old = it.cycle;
   it.cycle = value;
   it.ownCycle = true;
-  write({ action: 'setNoteItemCycle', name: personName, text: it.text, value })
+  write({ action: 'setNoteItemCycle', name: it.name, text: it.text, value })
     .then(() => showStatus('週期已改成「' + value + '」'))
     .catch(e => { it.cycle = old; showStatus('改週期失敗：' + e.message, true); });
 }
@@ -293,7 +409,7 @@ function complete(it) {
   items.push(it);
   showStatus('完成中…');
   renderPerson();
-  return write({ action: 'completeNoteItem', name: personName, text: it.text })
+  return write({ action: 'completeNoteItem', name: it.name, text: it.text })
     .then(d => { it.nextDate = d.newDate || ''; it.lastDate = '今天'; showStatus('已完成，下次 ' + (d.newDate || '')); if (tab === 'all') renderList(); })
     .catch(e => { removeLocal(it); it.due = true; items.push(it); dueItems.push(it); showStatus('完成失敗：' + e.message, true); renderPerson(); });
 }
@@ -314,7 +430,7 @@ function bindDelete(btn, it) {
     stopSpeak();
     removeLocal(it);
     renderPerson();
-    write({ action: 'deleteNoteItem', name: personName, text: it.text })
+    write({ action: 'deleteNoteItem', name: it.name, text: it.text })
       .then(() => showStatus('已刪除'))
       .catch(e => { items.push(it); if (it.due) dueItems.push(it); showStatus('刪除失敗：' + e.message, true); renderPerson(); });
   });
@@ -346,7 +462,7 @@ async function startSpeak() {
   while (speaking && dueItems.length && left-- > 0) {
     const it = dueItems[pos % dueItems.length];
     for (let n = 1; n <= 3 && speaking; n++) {
-      await speakOnce(n + '。' + personName + '。' + it.text + '。' + (it.cycle || ''));
+      await speakOnce(n + '。' + it.name + '。' + it.text + '。' + (it.cycle || ''));
     }
     if (!speaking) break;
     pos++;
@@ -355,7 +471,7 @@ async function startSpeak() {
   stopSpeak(true);
 }
 
-if (personName) loadPerson(); else renderPeople();
+if (personName || groupName) loadPerson(); else renderPeople();
 </script>
 </body>
 </html>
