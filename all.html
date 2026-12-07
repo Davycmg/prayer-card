@@ -413,6 +413,13 @@
   <button class="quad-btn" id="toHighlightCandBtn">⭐ 進入 Highlight 候選區</button>
 </div>
 
+<!-- ⭐ Highlight 卡片專用（2026-12-07）：在 Highlight／候選區之間搬、或輸出到 PUSH（表單回覆 1）並刪除 -->
+<div class="quad-actions" id="highlightMoveRow" style="display:none;">
+  <button class="quad-btn" id="hlToCandBtn">📝 移到候選區</button>
+  <button class="quad-btn" id="hlToItemBtn">⭐ 移到 Highlight</button>
+  <button class="quad-btn" id="hlToPushBtn">📤 輸出到 PUSH 並刪除</button>
+</div>
+
 <div class="controls">
   <button class="btn random" id="randomBtn">🎲 隨機一項</button>
   <button class="btn speak" id="speakBtn">🔊 開始朗讀</button>
@@ -1065,6 +1072,7 @@ const el = {
   quadActionsRow: document.getElementById('quadActionsRow'),
   addToNetworkBtn: document.getElementById('addToNetworkBtn'),
   highlightCandRow: document.getElementById('highlightCandRow'),
+  highlightMoveRow: document.getElementById('highlightMoveRow'),
   toHighlightCandBtn: document.getElementById('toHighlightCandBtn'),
   copyToTasksBtn: document.getElementById('copyToTasksBtn'),
   addToCalendarBtn: document.getElementById('addToCalendarBtn'),
@@ -1214,14 +1222,14 @@ const OPLOG_ACTION_LABELS = {
   addNetworkItem: '加入禱告網絡', addHighlightCandidate: '進入 Highlight 候選區',
   completeNoteItem: '完成事項', setNoteItemCycle: '改事項週期', renameNoteItem: '改事項', deleteNoteItem: '刪除事項',
   undoCompleteNoteItem: '復原完成事項', restoreNoteItem: '復原刪除事項', setNoteItemSelected: '事項進／出 all.html',
-  updateHighlightEntry: '改 Highlight', removeHighlightEntry: '刪除 Highlight'
+  updateHighlightEntry: '改 Highlight', removeHighlightEntry: '刪除 Highlight', moveHighlightEntry: '移動 Highlight'
 };
 
 // 伺服器回傳裡「復原」需要的資料：完成前的日期、垃圾桶列號、改之前的值、任務所在清單
 function pickUndoInfo(data) {
   if (!data || typeof data !== 'object') return undefined;
   const info = {};
-  ['row', 'newDate', 'oldDate', 'trashRow', 'oldValue', 'listId', 'exported', 'oldThis', 'oldNext', 'rowValues', 'index', 'state'].forEach(k => {
+  ['row', 'newDate', 'oldDate', 'trashRow', 'oldValue', 'listId', 'exported', 'oldThis', 'oldNext', 'rowValues', 'index', 'state', 'toKind', 'already'].forEach(k => {
     if (data[k] !== undefined) info[k] = data[k];
   });
   return Object.keys(info).length ? info : undefined;
@@ -1290,6 +1298,9 @@ function opLogUndoRequest(entry) {
     case 'removeHighlightEntry':
       if (r.oldValue === undefined || r.index === undefined) return null;
       return { action: 'updateHighlightEntry', kind: p.kind, index: r.index, expect: entry.action === 'removeHighlightEntry' ? '' : p.value, value: r.oldValue };
+    case 'moveHighlightEntry':
+      if (!r.toKind || r.already) return null;
+      return { action: 'moveHighlightEntry', kind: r.toKind, expect: p.expect };
     default:
       return null;
   }
@@ -1628,7 +1639,7 @@ const mutationQueues = {};
 // （逾時不代表伺服器沒做，重試完成會把日期推兩次；改文字／刪除重試會因為那一行已經改掉而報錯）
 const NOTEITEM_ACTIONS = new Set(['setNoteItemSelected', 'getNoteItems', 'completeNoteItem', 'undoCompleteNoteItem', 'setNoteItemCycle', 'renameNoteItem', 'deleteNoteItem', 'restoreNoteItem']);
 // ⭐ Highlight 的寫入也走同一條佇列依序送、不重試（改文字後馬上刪除，要等改名生效才找得到）
-const HIGHLIGHT_ACTIONS = new Set(['updateHighlightEntry', 'removeHighlightEntry']);
+const HIGHLIGHT_ACTIONS = new Set(['updateHighlightEntry', 'removeHighlightEntry', 'moveHighlightEntry']);
 let noteItemQueue = Promise.resolve();
 function noteItemMutation(baseUrl, params, logId) {
   if (params.action === 'getNoteItems') return apiCallRetrying(baseUrl, params);
@@ -2171,6 +2182,11 @@ function renderFromView(pos) {
 
   // 「⭐ 進入 Highlight 候選區」：所有來源都有（2026-12-03）；本身就是 Highlight 的不用
   el.highlightCandRow.style.display = item.source === 'highlight' ? 'none' : 'flex';
+  el.highlightMoveRow.style.display = item.source === 'highlight' ? 'flex' : 'none';
+  if (item.source === 'highlight') {
+    document.getElementById('hlToCandBtn').style.display = item.kind === 'item' ? '' : 'none';
+    document.getElementById('hlToItemBtn').style.display = item.kind === 'cand' ? '' : 'none';
+  }
 }
 
 // 「習慣」項目標示：重複行程／過去／今天／未來（2026-11-11）。
@@ -2736,6 +2752,41 @@ el.deleteBtn.addEventListener('click', () => {
     .then(() => showStatus('已刪除 ✓'))
     .catch(err => {
       showStatus('同步失敗，請檢查網路：' + err.message, true);
+      allItems.push(item);
+      applyFilter();
+    });
+});
+
+// ===== ⭐ Highlight 卡片：移到候選區／移到 Highlight、輸出到 PUSH 並刪除（2026-12-07）=====
+function moveHighlightCard() {
+  const item = currentItem();
+  if (!item || item.source !== 'highlight') return;
+  const toCand = item.kind === 'item';
+  showStatus('移動中…', true);
+  apiCallWithRetry(MULTI_API_URL, { action: 'moveHighlightEntry', kind: item.kind, expect: item.text })
+    .then(d => {
+      // 換到另一邊：同一張卡片改標示，另一邊本來就有同文字的話，那張卡片已經在清單裡，這張拿掉
+      const dup = allItems.find(it => it !== item && it.source === 'highlight' && it.kind === d.toKind && it.text === item.text);
+      if (dup) removeItemFromLists(item);
+      else { item.kind = d.toKind; item.index = d.index; item.id = 'h:' + item.kind + '|' + item.text; renderFromView(cachePos); }
+      showStatus(toCand ? '已移到候選區 ✓' : '已移到 Highlight ✓');
+    })
+    .catch(err => showStatus('移動失敗：' + err.message, true));
+}
+document.getElementById('hlToCandBtn').addEventListener('click', moveHighlightCard);
+document.getElementById('hlToItemBtn').addEventListener('click', moveHighlightCard);
+armConfirmButton(document.getElementById('hlToPushBtn'), '再按一次：輸出到 PUSH 並刪除', () => {
+  const item = currentItem();
+  if (!item || item.source !== 'highlight') return;
+  stopSpeakingIfNeeded();
+  removeItemFromLists(item);
+  showStatus('輸出到 PUSH 中…', true);
+  apiCallWithRetry(MULTI_API_URL, { action: 'addItem', text: item.text, cycle: 'M每月', note: '', tag: '' })
+    .then(() => apiCallWithRetry(MULTI_API_URL, { action: 'removeHighlightEntry', kind: item.kind, index: item.index, expect: item.text })
+      .catch(err => { throw new Error('已輸出到 PUSH，但從 Highlight 刪除失敗：' + err.message); }))
+    .then(() => showStatus('已輸出到 PUSH（週期每月），並從 Highlight 刪除 ✓'))
+    .catch(err => {
+      showStatus(err.message.startsWith('已輸出') ? err.message : '輸出失敗：' + err.message, true);
       allItems.push(item);
       applyFilter();
     });
