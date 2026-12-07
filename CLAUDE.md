@@ -308,6 +308,8 @@ all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片�
 
 上面那招沒解決（使用者：還是沒有小鍵盤，經文整合後才發生；但 Playwright 模擬 Pixel 7 點下去焦點、可編輯都正常，比對 #291～#296 的 all.html 也沒有碰焦點／觸控的程式）。同日再加 `setupManualKeyboard()`：支援 VirtualKeyboard API（Android Chrome）時，卡片文字框／備註框設 `virtualKeyboardPolicy = 'manual'`，點一下（可編輯時）自己呼叫 `navigator.virtualKeyboard.show()`，離開時 `hide()`；不支援的瀏覽器不動。如果之後鍵盤反而在別的情況叫不出來，先拿掉這段。
 
+2026-12-07 使用者回報：在 all.html 打字時 Gboard 注音異常（選了注音卻顯示英文鍵盤、跳出選擇輸入法），12/04 後才開始、其他 App 正常。原因是上面那段一律 `manual`＋每點一下就 `show()`，Gboard 輸入連線一直被重設。改成 `setupKeyboardFallback()`：平常維持瀏覽器預設（auto），點了 0.4 秒後鍵盤真的沒出來（`visualViewport` 高度沒變小）才臨時切 `manual` 叫一次，離開文字框改回 auto。
+
 ## all.html 刪除鈕：放大、點兩下就刪（2026-12-04）
 
 「🗑 刪除此項」改成整排寬的大按鈕，不再跳 `confirm` 視窗：點第一下變紅「再按一次刪除」，2.5 秒內（`DELETE_ARM_MS`）再點一下才刪；逾時或換項目就取消。所有來源一樣（原本 `confirmBeforeDelete` 設定不再使用）。刪錯可在操作歷程復原。純前端，merge 進 main 就生效。
