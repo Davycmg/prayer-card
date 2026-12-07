@@ -1949,20 +1949,32 @@ function setTextareaEditable(ta, editable) {
   ta.readOnly = !editable;
 }
 
-// 2026-12-04 上面那招沒解決（使用者回報還是沒有小鍵盤）。Android Chrome 有 VirtualKeyboard API：
-// 把卡片文字框／備註框設成 virtualkeyboardpolicy="manual"，點一下（使用者手勢）時自己呼叫 navigator.virtualKeyboard.show()，
-// 不靠瀏覽器自己判斷要不要叫鍵盤；離開文字框時 hide()。不支援這個 API 的瀏覽器（iOS 等）完全不動。
-(function setupManualKeyboard() {
+// 2026-12-04 上面那招沒解決（使用者回報還是沒有小鍵盤），改用 Android Chrome 的 VirtualKeyboard API。
+// 2026-12-07 修：原本一律設 virtualkeyboardpolicy="manual"、每點一下就 show()，Gboard 的輸入連線一直被重設，
+// 注音會亂掉（選了注音卻顯示英文鍵盤）。現在平常維持瀏覽器預設（auto），只有點了 0.4 秒後鍵盤真的沒出來
+// （visualViewport 高度沒變小），才臨時切 manual 叫一次鍵盤；離開文字框就改回 auto。不支援的瀏覽器完全不動。
+(function setupKeyboardFallback() {
   const vk = navigator.virtualKeyboard;
-  if (!vk || typeof vk.show !== 'function') return;
+  const vv = window.visualViewport;
+  if (!vk || typeof vk.show !== 'function' || !vv) return;
+  const keyboardVisible = () => vv.height < window.innerHeight * 0.8;
   [el.itemText, el.noteText].forEach(ta => {
-    ta.virtualKeyboardPolicy = 'manual';
+    let timer = null;
     ta.addEventListener('click', () => {
       if (ta.readOnly) return;
-      if (document.activeElement !== ta) ta.focus();
-      try { vk.show(); } catch (e) {}
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (ta.readOnly || document.activeElement !== ta || keyboardVisible()) return;
+        try { ta.virtualKeyboardPolicy = 'manual'; vk.show(); } catch (e) {}
+      }, 400);
     });
-    ta.addEventListener('blur', () => { try { vk.hide(); } catch (e) {} });
+    ta.addEventListener('blur', () => {
+      clearTimeout(timer);
+      if (ta.virtualKeyboardPolicy === 'manual') {
+        try { vk.hide(); } catch (e) {}
+        ta.virtualKeyboardPolicy = 'auto';
+      }
+    });
   });
 })();
 
