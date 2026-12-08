@@ -1,0 +1,99 @@
+<!-- 代禱表單（Form.html／FormNoCycle.html）共用：送出後把這個人加進現有 RPG 或開新 RPG（RPG名單.js） -->
+<label>加入 RPG（選填）</label>
+<select id="rpgSelect" onchange="onRpgChange()" style="width:100%;padding:8px;margin-top:4px;box-sizing:border-box;font-size:14px;border:1px solid #ccc;border-radius:4px;font-family:inherit;">
+  <option value="">不加入</option>
+</select>
+<input type="text" id="rpgNewTitle" placeholder="新 RPG 的名稱，例如：週三RPG" style="display:none" maxlength="40">
+<div id="rpgHint" style="font-size:12px;color:#4a3b8f;margin-top:6px;min-height:16px;"></div>
+
+<script>
+  let rpgList = [];
+
+  function loadRpgList(selectKey) {
+    google.script.run
+      .withSuccessHandler(function (list) {
+        rpgList = list || [];
+        const sel = document.getElementById('rpgSelect');
+        const keep = selectKey !== undefined ? selectKey : sel.value;
+        sel.innerHTML = '';
+        sel.appendChild(new Option('不加入', ''));
+        rpgList.forEach(function (r) {
+          sel.appendChild(new Option(r.title + '（' + r.names.length + ' 人）', r.key));
+        });
+        sel.appendChild(new Option('＋ 開新的 RPG', '__new'));
+        sel.value = keep === '__new' || rpgList.some(function (r) { return r.key === keep; }) ? keep : '';
+        onRpgChange();
+      })
+      .withFailureHandler(function (err) {
+        document.getElementById('rpgHint').innerText = 'RPG 清單載入失敗：' + err.message;
+      })
+      .getRpgRosters();
+  }
+
+  function onRpgChange() {
+    const v = document.getElementById('rpgSelect').value;
+    const titleEl = document.getElementById('rpgNewTitle');
+    const hint = document.getElementById('rpgHint');
+    titleEl.style.display = v === '__new' ? '' : 'none';
+    if (v === '__new') {
+      hint.innerText = '送出後會開一個新的 RPG，名單先放這次輸入的人';
+    } else if (v) {
+      const r = rpgList.find(function (x) { return x.key === v; });
+      hint.innerText = r ? '目前成員：' + (r.names.join('、') || '（沒有人）') : '';
+    } else {
+      hint.innerText = '';
+    }
+  }
+
+  // 送出前檢查：開新 RPG 一定要有名稱。回傳錯誤訊息，沒問題回空字串
+  function rpgChoiceError() {
+    const v = document.getElementById('rpgSelect').value;
+    if (v === '__new' && !document.getElementById('rpgNewTitle').value.trim()) return '請輸入新 RPG 的名稱';
+    return '';
+  }
+
+  // 代禱表單送出成功後呼叫：依選單把 names 加進 RPG，結果接在 statusEl 下面
+  function joinRpgAfterSubmit(names, statusEl) {
+    const v = document.getElementById('rpgSelect').value;
+    if (!v || !names || !names.length) return;
+    const line = document.createElement('div');
+    line.style.marginTop = '6px';
+    line.innerText = '加入 RPG 中...';
+    statusEl.appendChild(line);
+
+    const done = function (res) {
+      let msg = '';
+      if (res.created) msg = '✅ 已開新 RPG「' + res.title + '」';
+      else if (res.added.length) msg = '✅ 已加入「' + res.title + '」：' + res.added.join('、');
+      if (res.already.length) msg += (msg ? '；' : '') + res.already.join('、') + ' 本來就在「' + res.title + '」';
+      line.innerText = msg + '　';
+      const a = document.createElement('a');
+      a.href = res.url;
+      a.target = '_blank';
+      a.innerText = '打開' + res.title;
+      line.appendChild(a);
+      document.getElementById('rpgNewTitle').value = '';
+      loadRpgList('');
+    };
+    const fail = function (err) {
+      // 代禱資料已經存好了，不要整張表單再送一次（新的人會變成兩列），只重試加入 RPG
+      line.innerText = '⚠️ 加入 RPG 失敗：' + err.message + '（代禱資料已存好）　';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.innerText = '重試加入 RPG';
+      retry.style.marginTop = '4px';
+      retry.onclick = function () { line.remove(); joinRpgAfterSubmit(names, statusEl); };
+      line.appendChild(retry);
+    };
+
+    if (v === '__new') {
+      google.script.run.withSuccessHandler(done).withFailureHandler(fail)
+        .createRpg(document.getElementById('rpgNewTitle').value.trim(), names);
+    } else {
+      google.script.run.withSuccessHandler(done).withFailureHandler(fail)
+        .addPersonToRpg(v, names);
+    }
+  }
+
+  loadRpgList();
+</script>
