@@ -64,7 +64,9 @@ function zephyrTts_(text, voice, modelOverride, engine) {
   let cloudErr = null;
   if (cloudKey && engine !== 'gemini' && !modelOverride) {
     try {
-      return cloudTts_(cloudKey, text, voiceName, twVoice);
+      const r = cloudTts_(cloudKey, text, voiceName, twVoice);
+      zephyrRecordChars_(twVoice ? 'cloudTw' : 'chirp', Math.min(text.length, 1500));
+      return r;
     } catch (err) {
       cloudErr = err;
     }
@@ -74,7 +76,9 @@ function zephyrTts_(text, voice, modelOverride, engine) {
   if (!apiKey) throw cloudErr || new Error('還沒設定 CLOUD_TTS_API_KEY 或 GEMINI_API_KEY（指令碼屬性）');
   if (cloudErr) console.log('Cloud TTS 失敗，改用 Gemini：' + cloudErr.message);
   try {
-    return zephyrGeminiTts_(apiKey, props, text, voiceName, modelOverride);
+    const r = zephyrGeminiTts_(apiKey, props, text, voiceName, modelOverride);
+    zephyrRecordChars_('gemini', text.length);
+    return r;
   } catch (err) {
     // 兩邊都失敗：把 Cloud 的錯誤也帶上，不然只看得到 Gemini 的錯誤
     if (cloudErr) throw new Error(cloudErr.message + '；Gemini 也失敗：' + err.message);
@@ -190,4 +194,64 @@ function zephyrCountUsage_() {
 function checkZephyrTts() {
   const r = zephyrTts_('平安，這是 Zephyr 語音測試。');
   Logger.log('OK，取得語音 ' + r.audio.length + ' 字元（base64），取樣率 ' + r.sampleRate);
+}
+
+// ========== 朗讀字數記錄（2026-12-08）==========
+// 每次成功產生語音就把字數記進指令碼屬性 ZEPHYR_TTS_MONTHLY（台灣時間的月份），保留最近 24 個月：
+// { "2026-12": { chirp: {c: 字數, r: 次數}, cloudTw: {...}, gemini: {...} } }
+// chirp＝Google Cloud Chirp 3 HD（Gacrux／Zephyr），cloudTw＝cmn-TW 試聽聲音，gemini＝Gemini TTS（Cloud 失敗時的備援）。
+// 查詢：?action=getTtsUsage。記錄失敗不影響朗讀。
+const TTS_MONTHLY_PROP_ = 'ZEPHYR_TTS_MONTHLY';
+// Chirp 3 HD 牌價（2026-11 設定時查的）：每月前 100 萬字免費，之後每 100 萬字 30 美元。只當估算，實際以 Google Cloud 帳單為準
+const CHIRP_FREE_CHARS_ = 1000000;
+const CHIRP_USD_PER_MILLION_ = 30;
+
+function zephyrRecordChars_(kind, chars) {
+  try {
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(3000)) return;
+    try {
+      const props = PropertiesService.getScriptProperties();
+      const month = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM');
+      let all = {};
+      try { all = JSON.parse(props.getProperty(TTS_MONTHLY_PROP_) || '{}'); } catch (err) { all = {}; }
+      const m = all[month] || (all[month] = {});
+      const k = m[kind] || (m[kind] = { c: 0, r: 0 });
+      k.c += chars;
+      k.r += 1;
+      const months = Object.keys(all).sort();
+      while (months.length > 24) delete all[months.shift()];
+      props.setProperty(TTS_MONTHLY_PROP_, JSON.stringify(all));
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    console.log('朗讀字數記錄失敗：' + err);
+  }
+}
+
+function getTtsUsage_() {
+  let all = {};
+  try { all = JSON.parse(PropertiesService.getScriptProperties().getProperty(TTS_MONTHLY_PROP_) || '{}'); } catch (err) { all = {}; }
+  const months = Object.keys(all).sort().reverse().map(month => {
+    const m = all[month];
+    const chirp = (m.chirp && m.chirp.c) || 0;
+    const usd = Math.max(0, chirp - CHIRP_FREE_CHARS_) / 1000000 * CHIRP_USD_PER_MILLION_;
+    return {
+      month: month,
+      chirpChars: chirp, chirpRequests: (m.chirp && m.chirp.r) || 0,
+      geminiChars: (m.gemini && m.gemini.c) || 0, geminiRequests: (m.gemini && m.gemini.r) || 0,
+      cloudTwChars: (m.cloudTw && m.cloudTw.c) || 0,
+      chirpFreeLeft: Math.max(0, CHIRP_FREE_CHARS_ - chirp),
+      chirpEstimatedUsd: Math.round(usd * 100) / 100,
+      summary: month + '：Gacrux（Chirp 3 HD）' + chirp.toLocaleString() + ' 字／' + ((m.chirp && m.chirp.r) || 0) + ' 次，'
+        + (chirp <= CHIRP_FREE_CHARS_ ? '免費額度還剩 ' + (CHIRP_FREE_CHARS_ - chirp).toLocaleString() + ' 字' : '超過免費額度，估計 US$' + usd.toFixed(2))
+        + ((m.gemini && m.gemini.c) ? '；Gemini 備援 ' + m.gemini.c.toLocaleString() + ' 字' : '')
+    };
+  });
+  return {
+    since: '2026-12-08 起才開始記錄',
+    note: '估算用 Chirp 3 HD 牌價（每月前 100 萬字免費，之後每 100 萬字 US$30）；實際以 Google Cloud 帳單為準',
+    months: months
+  };
 }
