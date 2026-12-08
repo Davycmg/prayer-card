@@ -1,7 +1,7 @@
 {
-  "name": "存到 PUSH",
-  "short_name": "存到PUSH",
-  "description": "從 LINE「分享」把訊息存進 PUSH（表單回覆 1）",
+  "name": "存成禱告",
+  "short_name": "存成禱告",
+  "description": "從 LINE「分享」把訊息存進 PUSH、Highlight 候選區、日曆或代禱表單",
   "id": "./share.html",
   "start_url": "./share.html",
   "scope": "./share.html",
