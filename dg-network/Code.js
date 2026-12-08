@@ -419,6 +419,9 @@ function handleCardApi_(e, action) {
       case 'getPrayerProgress':
         result = getPrayerProgress_();
         break;
+      case 'getTtsUsage':
+        result = getTtsUsage_();
+        break;
       default:
         // 分眾負責（分眾負責.js）的 action
         result = handleGroupApi_(e, action);

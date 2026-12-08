@@ -185,6 +185,8 @@ all.html（GitHub Pages）的「🔊 開始朗讀」也改用 Gemini TTS Zephyr�
 
 **聲音改成 Gacrux（2026-11-18）**：使用者聽過 Google Cloud 大陸版 8 種聲音後選 Gacrux（成熟、播音員感）。前端常數 `TTS_VOICE`（all.html／AllCard.html 各一份）送 `voice` 給後端，IndexedDB／記憶體快取的 key 是「聲音|文字」，換聲音後舊聲音的快取不會再用到；後端預設 `ZEPHYR_VOICE_NAME` 也改成 Gacrux。程式裡的 Zephyr 字樣（函式名、`Zephyr朗讀.js`）是沿用舊名，實際聲音以 `TTS_VOICE` 為準。
 
+**朗讀字數記錄（2026-12-08）**：`Zephyr朗讀.js` 每次成功產生語音就把字數／次數記進 dg-network 指令碼屬性 `ZEPHYR_TTS_MONTHLY`（台灣時間月份，保留 24 個月；`chirp`＝Cloud Chirp 3 HD（Gacrux），`cloudTw`＝台灣試聽聲音，`gemini`＝備援）。查詢 `<dg-network 部署網址>?action=getTtsUsage`：每月字數、次數、Chirp 免費額度剩多少、超過時估計美金（牌價每月前 100 萬字免費、之後每 100 萬字 US$30，只是估算，以 Google Cloud 帳單為準）。之前的用量沒有記錄。前端有 IndexedDB 快取，快取命中的不會打後端、不計費也不計數。
+
 ## all.html LINE 任務重要性 A／B／C（2026-12-07，`LINE重要性.gs`）
 
 LINE 任務（💬）用 Claude Haiku（`claude-haiku-5-5`，effort `low`，structured outputs JSON）判斷重要性：A＝要本人回覆／有時效／健康急難／一對一求助代禱；B＝一般往來、資訊通知；C＝廣告、轉傳、群組閒聊、自動通知。後端 action `getLinelogImportance`：抓預設清單的 LINE 任務，跟試算表分頁「LINE重要性」（第一次自動建立；taskId、標題＋備註雜湊、等級、理由）比對，只有新任務或內容變了（收到新訊息）才送 Haiku，25 則一個請求、`UrlFetchApp.fetchAll` 同時送；已完成的從分頁拿掉。用 `AI整理.gs` 同一把 `CLAUDE_API_KEY`（`buildClaudeRequest_`／`parseClaudeResponse_` 共用；Haiku 沒有伺服器端 fallback）。公開網址的保護：每天最多 200 個請求、一次最多分 300 則。
