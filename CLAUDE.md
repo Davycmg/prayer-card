@@ -370,4 +370,5 @@ all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片�
 - 管理者在 `?name=` 個人頁按「🔗 給本人的連結」→ 產生 `person.html?k=代碼`（`getNoteItemShareToken`，每人一組 20 字隨機代碼，存 dg-network 文件屬性 `NOTE_ITEM_SHARE_TOKENS` `{姓名: 代碼}`；改姓名時跟著改），可「📋 複製連結」、「🔄 重設」（點兩下，換新代碼、舊連結立刻失效）。
 - `?k=` 頁只有這個人的事項：沒有「← 名單」、沒有「進 all.html」、沒有分享鈕；完成／改文字／改週期／刪除／新增照常。後端 `handleNoteItemApi_` 看到 `k` 就把姓名換成代碼對應的人，且只允許 `getNoteItems`／`addNoteItem`／`completeNoteItem`／`setNoteItemCycle`／`renameNoteItem`／`deleteNoteItem`（名單、群組、進 all.html 等一律拒絕）。
 - 名單頁、`?name=`、`?group=` 只在開過 all.html 的裝置能用（all.html 載入時設 localStorage `personHtml_admin=1`）；其他裝置打開只看到「需要專屬連結」。
+- **自禱頁預設週期每天**（2026-12-08，`SELF_PRAY_DEFAULT_CYCLE_`）：`?k=` 模式下，沒有自己週期的事項一律當「每天」（不沿用這個人在網絡的週期），還沒有紀錄的事項今天就出現（不跟著主表 G 欄）；完成時也照每天算下次。`?name=`／群組頁／all.html 照舊沿用這個人的週期。改過週期的事項（「代禱事項」C 欄有值）各頁都用自己的週期。
 - 限制：這是擋一般使用者，不是真的登入保護——dg-network 的 API 本來就是公開網址（all.html 的 `getAllItems` 等也一樣），懂技術的人直接打 API 仍可讀到資料。

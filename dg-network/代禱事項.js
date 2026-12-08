@@ -189,7 +189,11 @@ function noteItemIsDue_(p, s) {
 // scope='selected'（all.html）：只回選定的人；name＝某一個人（個人頁），all='1' 時連沒到期的也回（附 due、nextDate）。
 // 都沒帶：全部的人（相容舊版前端）
 // groupName＝某個群組（群組頁）：成員的事項，依成員順序
-function getNoteItems_(scope, onlyName, includeAll, groupName) {
+// selfPrayCycle＝自禱頁（?k=）用：沒有自己週期的事項改用這個週期（預設每天），
+// 還沒有紀錄的事項今天就出現（不跟著這個人的下次日期）
+const SELF_PRAY_DEFAULT_CYCLE_ = '每天';
+
+function getNoteItems_(scope, onlyName, includeAll, groupName, selfPrayCycle) {
   const data = readNotePersons_();
   const state = readNoteItemRows_(getNoteItemSheet_());
   const selected = getNoteItemSelected_();
@@ -209,12 +213,14 @@ function getNoteItems_(scope, onlyName, includeAll, groupName) {
     const p = data.persons[name];
     p.lines.forEach(text => {
       const s = state[noteItemKey_(name, text)];
-      const nextVal = s && s.nextVal !== '' && s.nextVal !== null ? s.nextVal : p.nextVal;
+      const hasNext = s && s.nextVal !== '' && s.nextVal !== null;
+      const nextVal = hasNext ? s.nextVal : (selfPrayCycle ? new Date() : p.nextVal);
       const due = isDueToday_(nextVal);
       if (!due && !showAll) return;
+      const personCycle = selfPrayCycle || p.cycle;
       items.push({
         name: name, text: text, row: p.row,
-        cycle: (s && s.cycle) || p.cycle, ownCycle: !!(s && s.cycle), personCycle: p.cycle,
+        cycle: (s && s.cycle) || personCycle, ownCycle: !!(s && s.cycle), personCycle: personCycle,
         lastDate: s ? formatNoteItemDate_(s.thisVal) : '',
         due: due, nextDate: formatNoteItemDate_(nextVal)
       });
@@ -262,15 +268,15 @@ function ensureNoteItemRow_(sheet, name, text) {
   return readNoteItemRows_(sheet)[key];
 }
 
-function completeNoteItem_(name, text) {
+function completeNoteItem_(name, text, selfPrayCycle) {
   return withGroupLock_(() => {
     const p = requireNoteItem_(name, text);
     const sheet = getNoteItemSheet_();
     const s = ensureNoteItemRow_(sheet, name, text);
-    const cycle = s.cycle || p.cycle;
+    const cycle = s.cycle || selfPrayCycle || p.cycle;
     const now = new Date();
     let base = s.nextVal;
-    if (!(base instanceof Date) || isNaN(base.getTime())) base = p.nextVal;
+    if (!selfPrayCycle && (!(base instanceof Date) || isNaN(base.getTime()))) base = p.nextVal;
     if (!(base instanceof Date) || isNaN(base.getTime())) base = now;
     let next = computeNextDate_(base, cycle);
     let guard = 0;
@@ -512,9 +518,10 @@ function handleNoteItemApi_(e, action) {
     delete p.group;
     delete p.scope;
     if (action === 'getNoteItems') {
-      const r = getNoteItems_('', p.name, p.all, '');
+      const r = getNoteItems_('', p.name, p.all, '', SELF_PRAY_DEFAULT_CYCLE_);
       return { items: r.items, total: r.total, name: p.name };
     }
+    if (action === 'completeNoteItem') return completeNoteItem_(p.name, p.text, SELF_PRAY_DEFAULT_CYCLE_);
   }
   switch (action) {
     case 'getNoteItemShareToken': return getNoteItemShareToken_(p.name, p.reset);
