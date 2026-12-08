@@ -347,7 +347,6 @@ function renderCard() {
     + (groupName ? ' <a class="badge" style="background:#3d4a5c;text-decoration:none" href="?name=' + encodeURIComponent(it.name) + '">' + esc(it.name) + '</a>' : '')
     + '<textarea id="text" rows="3">' + esc(it.text) + '</textarea>'
     + '<label class="small">週期</label>' + cycleSelectHtml(it.cycle)
-    + '<div class="meta">' + (it.lastDate ? '上次禱告 ' + esc(it.lastDate) : '還沒禱告過') + '</div>'
     + '<div class="row"><button class="big complete" id="done">✅ 完成</button></div>'
     + '<div class="row"><button class="big nav" id="prev">◀ 上一項</button><button class="big nav" id="next">下一項 ▶</button></div>'
     + '<div class="row"><button class="big speak" id="speak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button><button class="big del" id="del">🗑 刪除</button></div>'
