@@ -255,3 +255,33 @@ function getTtsUsage_() {
     months: months
   };
 }
+
+// ?action=getTtsUsage 預設的網頁版（排版好的表格）
+function renderTtsUsagePage_() {
+  const u = getTtsUsage_();
+  const esc = v => String(v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const n = v => Number(v || 0).toLocaleString();
+  const rows = u.months.map(m => {
+    const over = m.chirpChars > CHIRP_FREE_CHARS_;
+    const pct = Math.min(100, Math.round(m.chirpChars / CHIRP_FREE_CHARS_ * 100));
+    return '<div class="card"><div class="month">' + esc(m.month) + '</div>'
+      + '<div class="big">' + n(m.chirpChars) + ' <small>字</small></div>'
+      + '<div class="sub">Gacrux（Chirp 3 HD）・' + n(m.chirpRequests) + ' 次</div>'
+      + '<div class="bar"><div style="width:' + pct + '%;background:' + (over ? '#c0392b' : '#5f8f3e') + '"></div></div>'
+      + '<div class="sub">' + (over
+          ? '已超過免費額度，估計 <b>US$' + m.chirpEstimatedUsd.toFixed(2) + '</b>'
+          : '免費額度用了 ' + pct + '%，還剩 ' + n(m.chirpFreeLeft) + ' 字（估計 US$0）') + '</div>'
+      + (m.geminiChars ? '<div class="sub">Gemini 備援：' + n(m.geminiChars) + ' 字／' + n(m.geminiRequests) + ' 次</div>' : '')
+      + (m.cloudTwChars ? '<div class="sub">台灣試聽聲音：' + n(m.cloudTwChars) + ' 字</div>' : '')
+      + '</div>';
+  }).join('') || '<div class="card sub">還沒有紀錄</div>';
+  const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+    + 'body{font-family:"Noto Sans TC",sans-serif;background:#f3f1ec;color:#333;max-width:520px;margin:0 auto;padding:20px 16px}'
+    + 'h1{font-size:22px;margin:4px 0 4px}.note{color:#777;font-size:13px;margin-bottom:14px}'
+    + '.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}'
+    + '.month{font-weight:700;color:#3d4a5c}.big{font-size:30px;font-weight:700;margin:4px 0}.big small{font-size:15px;font-weight:400}'
+    + '.sub{color:#666;font-size:14px;margin-top:6px}.bar{height:10px;background:#e6e2da;border-radius:5px;overflow:hidden;margin-top:10px}.bar div{height:100%}'
+    + '</style></head><body><h1>🔊 朗讀字數</h1>'
+    + '<div class="note">' + esc(u.since) + '。' + esc(u.note) + '。</div>' + rows + '</body></html>';
+  return HtmlService.createHtmlOutput(html).setTitle('朗讀字數').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
