@@ -475,33 +475,118 @@ function bindDelete(btn, it) {
   });
 }
 
-// 朗讀（瀏覽器內建語音）：唸「姓名。事項。週期」三遍，再自動到下一項（不自動完成）
+// 朗讀：跟 all.html 一樣用 Google Cloud TTS 的 Gacrux 語音（打 dg-network doPost 的 tts），
+// 取不到才改用瀏覽器內建語音。每項唸三遍「遍數。事項。週期」（個人頁／自禱頁不唸姓名，群組頁才唸），
+// 唸完自動到下一項（不自動完成），唸完一輪就停。同一段文字只抓一次。
+const TTS_VOICE = 'Gacrux';
 let speaking = false;
+let ttsBroken = false;      // 連續失敗 3 次就整頁改用內建語音
+let ttsFailCount = 0;
+let currentAudio = null;
+const ttsCache = {};        // 文字 → Promise<objectURL>
+
 function stopSpeak(rerender) {
   if (!speaking) return;
   speaking = false;
-  speechSynthesis.cancel();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  if (currentAudio) { try { currentAudio.pause(); } catch (e) {} currentAudio = null; }
   if (rerender && tab === 'today') renderCard();
 }
-function speakOnce(text) {
+
+function fetchTtsUrl(text) {
+  if (ttsCache[text]) return ttsCache[text];
+  const p = (async () => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 25000);
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'tts', text, voice: TTS_VOICE }),
+        signal: ctrl.signal
+      });
+      const data = JSON.parse(await res.text());
+      if (data.error) throw new Error(data.error);
+      const bin = atob(data.audio);
+      if (data.format === 'mp3') {
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
+      }
+      // Gemini 回 16-bit PCM，包成 WAV
+      const rate = data.sampleRate || 24000, len = bin.length;
+      const buf = new ArrayBuffer(44 + len), v = new DataView(buf);
+      const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+      w(0, 'RIFF'); v.setUint32(4, 36 + len, true); w(8, 'WAVE'); w(12, 'fmt ');
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      w(36, 'data'); v.setUint32(40, len, true);
+      for (let i = 0; i < len; i++) v.setUint8(44 + i, bin.charCodeAt(i));
+      return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+    } finally { clearTimeout(t); }
+  })();
+  ttsCache[text] = p;
+  p.catch(() => { delete ttsCache[text]; });
+  return p;
+}
+
+function playUrl(url) {
   return new Promise(resolve => {
+    const a = new Audio(url);
+    currentAudio = a;
+    let done = false;
+    const finish = ok => { if (done) return; done = true; clearTimeout(guard); resolve(ok); };
+    const guard = setTimeout(() => finish(true), 60000);
+    a.onended = () => finish(true);
+    a.onerror = () => finish(false);
+    a.play().catch(() => finish(false));
+  });
+}
+
+function speakBrowser(text) {
+  return new Promise(resolve => {
+    if (!('speechSynthesis' in window)) return resolve();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'zh-TW';
     u.rate = 0.95;
-    u.onend = u.onerror = () => resolve();
+    const guard = setTimeout(() => { speechSynthesis.cancel(); resolve(); }, 8000 + text.length * 450);
+    u.onend = u.onerror = () => { clearTimeout(guard); resolve(); };
     speechSynthesis.speak(u);
   });
 }
+
+// 先試 Gacrux，失敗就這段改用內建語音
+async function speakText(text) {
+  if (!ttsBroken) {
+    try {
+      const url = await fetchTtsUrl(text);
+      if (!speaking) return;
+      if (await playUrl(url)) { ttsFailCount = 0; return; }
+    } catch (e) {
+      if (/額度|quota|429/i.test(e.message || '')) ttsBroken = true;
+    }
+    if (++ttsFailCount >= 3) { ttsBroken = true; showStatus('語音服務暫時無法使用，改用手機內建聲音', true); }
+  }
+  if (speaking) await speakBrowser(text);
+}
+
+function speakContentOf(it) {
+  return (groupName ? it.name + '。' : '') + it.text + '。' + (it.cycle || '');
+}
+
 async function startSpeak() {
-  if (!('speechSynthesis' in window)) { showStatus('這個瀏覽器不支援朗讀', true); return; }
   if (!dueItems.length) return;
   speaking = true;
   renderCard();
   let left = dueItems.length; // 唸完一輪就停
   while (speaking && dueItems.length && left-- > 0) {
     const it = dueItems[pos % dueItems.length];
+    const content = speakContentOf(it);
+    const next = dueItems[(pos + 1) % dueItems.length];
+    if (!ttsBroken && next && next !== it) fetchTtsUrl(speakContentOf(next)).catch(() => {}); // 預抓下一項
     for (let n = 1; n <= 3 && speaking; n++) {
-      await speakOnce(n + '。' + it.name + '。' + it.text + '。' + (it.cycle || ''));
+      await speakText(String(n));
+      if (speaking) await speakText(content);
     }
     if (!speaking) break;
     pos++;
