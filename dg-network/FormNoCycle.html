@@ -55,6 +55,8 @@
   <label>備註</label>
   <textarea id="note" placeholder="選填"></textarea>
 
+  <?!= include('RpgPicker'); ?>
+
   <button onclick="submitForm()" id="submitBtn">送出</button>
   <div id="status"></div>
 
@@ -108,6 +110,10 @@
         return;
       }
       if (!cycleField.value) cycleField.value = DEFAULT_CYCLE;
+      if (rpgChoiceError()) {
+        statusEl.innerText = rpgChoiceError();
+        return;
+      }
 
       const btn = document.getElementById('submitBtn');
       btn.disabled = true;
@@ -127,6 +133,7 @@
           } else {
             statusEl.innerText = '已新增資料！';
           }
+          joinRpgAfterSubmit([name], statusEl);
           btn.disabled = false;
         })
         .withFailureHandler(function(err) {

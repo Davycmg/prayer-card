@@ -2,7 +2,7 @@
 <html>
 <head>
   <base target="_top">
-  <title>代禱表單（固定名單）</title>
+  <title><?= title ?></title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📝</text></svg>">
   <style>
     body {
@@ -73,7 +73,7 @@
   </style>
 </head>
 <body>
-  <h2>代禱表單（固定名單）</h2>
+  <h2><?= title ?></h2>
   <p class="desc">固定列出以下幾位；「舊備註」是唯讀參考、「新增內容」才是這次要輸入的，送出時會自動併入舊備註</p>
 
   <button onclick="copyAll()" id="copyBtn">📋 一鍵複製新輸入內容</button>
@@ -85,8 +85,7 @@
   <div id="status"></div>
 
   <script>
-    // 跟後端 Code.js 的 FIXED_ROSTER_NAMES 保持一致，顯示順序以這裡為準
-    const FIXED_NAMES = ['吳安祺', '郭大衛'];
+        const FIXED_NAMES = <?!= namesJson ?>; // 名單存在後端 RPG_ROSTERS（RPG名單.js）
     const DEFAULT_CYCLE = '每月';
 
     // 每個人各自記住：查詢時抓到的同名列號（送出時要一併帶回去）、目前套用的週期、

@@ -69,6 +69,8 @@
   <label>備註</label>
   <textarea id="note" placeholder="選填"></textarea>
 
+  <?!= include('RpgPicker'); ?>
+
   <button onclick="submitForm()" id="submitBtn">送出</button>
   <div id="status"></div>
 
@@ -181,6 +183,10 @@
         statusEl.innerText = '請選擇 DG 週期';
         return;
       }
+      if (rpgChoiceError()) {
+        statusEl.innerText = rpgChoiceError();
+        return;
+      }
 
       const btn = document.getElementById('submitBtn');
       btn.disabled = true;
@@ -203,6 +209,7 @@
             } else {
               statusEl.innerText = '已新增資料！';
             }
+            joinRpgAfterSubmit(names, statusEl);
             btn.disabled = false;
           })
           .withFailureHandler(function(err) {
@@ -226,6 +233,7 @@
           if (res.skipped.length > 0) msg += '已有舊資料未變動：' + res.skipped.join('、') + '。';
           if (!msg) msg = '沒有可新增的姓名。';
           statusEl.innerText = msg;
+          joinRpgAfterSubmit(names, statusEl);
           btn.disabled = false;
         })
         .withFailureHandler(function(err) {

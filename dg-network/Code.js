@@ -118,75 +118,15 @@ function doGet(e) {
 
   // form=simple → 代禱表單（不顯示 DG 週期欄位的簡化版，跟 Form.html 其他部分一樣）
   if (e.parameter.form === 'simple') {
-    return HtmlService.createHtmlOutputFromFile('FormNoCycle')
+    return HtmlService.createTemplateFromFile('FormNoCycle').evaluate()
       .setTitle('代禱表單')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }
 
-  // form=fixed → 中午RPG（固定名單版，一次列出 FIXED_ROSTER_NAMES 那幾位，不顯示 DG 週期欄位，
-  // 每人各自姓名+備註，統一「全部送出」）
-  if (e.parameter.form === 'fixed') {
-    return HtmlService.createHtmlOutputFromFile('中午RPG')
-      .setTitle('中午RPG')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  }
-
-  // form=fixed2 → 代禱表單（另一組固定名單：吳安祺、郭大衛），跟 form=fixed（中午RPG）同一份程式邏輯，
-  // 只是換一份名單的獨立副本（FormFixedRoster2.html）
-  if (e.parameter.form === 'fixed2') {
-    return HtmlService.createHtmlOutputFromFile('FormFixedRoster2')
-      .setTitle('代禱表單（固定名單 2）')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  }
-
-  // form=fixed3 → 中午RPG2（中午RPG 的副本，換一份固定名單：黃姿驊、郭大衛、楊采綸）
-  if (e.parameter.form === 'fixed3') {
-    return HtmlService.createHtmlOutputFromFile('中午RPG2')
-      .setTitle('中午RPG2')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  }
-
-  // form=fixed4 → 中午RPG3（中午RPG 的副本，換一份固定名單：郭大衛、顏志龍）
-  if (e.parameter.form === 'fixed4') {
-    return HtmlService.createHtmlOutputFromFile('中午RPG3')
-      .setTitle('中午RPG3')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  }
-
-  // form=fixed5 → 中午RPG4（中午RPG 的副本，換一份固定名單：郭大衛、林仕明）
-  if (e.parameter.form === 'fixed5') {
-    return HtmlService.createHtmlOutputFromFile('中午RPG4')
-      .setTitle('中午RPG4')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  }
-
-  // form=fixed6 → 中午RPG5（中午RPG 的副本，換一份固定名單：郭大衛、江吉昇、林湛、劉彥漢）
-  if (e.parameter.form === 'fixed6') {
-    return HtmlService.createHtmlOutputFromFile('中午RPG5')
-      .setTitle('中午RPG5')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  }
-
-  // form=fixed7 → 中午RPG6（中午RPG 的副本，換一份固定名單：郭大衛、許德輝、陳守愚、陳德智、林詩舜、
-  // 歐駿宏、林君樺、林倩妏、李佳玲、黃家豪、張欽漢、許棠為）
-  if (e.parameter.form === 'fixed7') {
-    return HtmlService.createHtmlOutputFromFile('中午RPG6')
-      .setTitle('中午RPG6')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  }
-
-  // form=family → 家庭RPG（中午RPG 的副本，換一份固定名單：吳安祺、郭慕潔、郭敬裔、郭義光、郭大衛）
-  if (e.parameter.form === 'family') {
-    return HtmlService.createHtmlOutputFromFile('家庭RPG')
-      .setTitle('家庭RPG')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  }
-
-  // form=leader → 領袖班RPG（中午RPG 的副本，換一份固定名單：郭大衛、章勝傑、洪錫隆、李允中）
-  if (e.parameter.form === 'leader') {
-    return HtmlService.createHtmlOutputFromFile('領袖班RPG')
-      .setTitle('領袖班RPG')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  // form=fixed／fixed2…／family／leader／新開的 RPG → 共用範本，名單存在文件屬性 RPG_ROSTERS（RPG名單.js）
+  if (e.parameter.form && e.parameter.form !== 'custom') {
+    const rpgPage = serveRpgPage_(e.parameter.form);
+    if (rpgPage) return rpgPage;
   }
 
   // form=custom → 中午RPG（自選名單）：進入表單前先輸入最多 7 位姓名，表單就只列出這幾位
