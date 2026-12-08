@@ -33,6 +33,10 @@ function doPost(e) {
     const body = JSON.parse((e.postData && e.postData.contents) || '{}');
     if (body.action === 'tts') {
       result = zephyrTts_(body.text, body.voice, body.model, body.engine);
+    } else if (body.action === 'addNetworkItem') {
+      // share.html「🙏 代禱表單」路徑（2026-12-08）：LINE 長訊息放備註，用 POST 避免網址太長；
+      // 跟 GET ?action=addNetworkItem 一樣公開
+      result = addNetworkItem_(body.name, body.note, body.cycle);
     } else {
       result = { error: 'unknown action: ' + body.action };
     }

@@ -45,6 +45,14 @@ function doPost(e) {
       return linelogOut_({ error: String(err) });
     }
   }
+  // share.html「⭐ 候選區」路徑（2026-12-08）：跟 GET ?action=addHighlightCandidate 一樣公開
+  if (body && body.action === 'addHighlightCandidate') {
+    try {
+      return linelogOut_(addHighlightCandidate(body.text));
+    } catch (err) {
+      return linelogOut_({ error: String(err) });
+    }
+  }
 
   var expectedKey = PropertiesService.getScriptProperties().getProperty(LINELOG_KEY_PROP);
   if (!expectedKey) return linelogOut_({ ok: false, done: 0, error: '尚未設定金鑰，請在 Apps Script 執行 setupLinelogKey()' });

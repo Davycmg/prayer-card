@@ -247,6 +247,15 @@ all.html 與 `AllCard.html`：朗讀內容＝遍數（1～7）→ 卡片文字 �
 
 不用 APK，用 PWA 的 Web Share Target：`share.html`＋`share.webmanifest`（`share_target` GET，參數 title／text／url）＋`share-sw.js`（空的 service worker，只為了可安裝；scope 只限 share.html；已加進 `.claspignore`）＋`share-icons/`。使用方式：Android Chrome 開 `https://davycmg.github.io/prayer-card/share.html` →「加到主畫面／安裝應用程式」，之後 LINE 長按訊息 →「分享」→「其他應用程式」→「存到PUSH」，確認後一鍵送出。分享內容放「事項」（B 欄），可選週期（預設每月）、標籤（預設無）、備註，週期／標籤記在 localStorage `shareHtml_prefs`；送失敗的存 `shareHtml_pending`，下次打開自動重送。後端走禱告卡 `doPost` 的 `{action:'addItem'}`（`LINE通知記錄.gs` 開頭，不用金鑰，跟公開的 GET `addItem` 一樣；用 POST 是因為長訊息塞網址太長），靠 workflow 自動發布。
 
+### share.html 改成「存成禱告」：四條路徑（2026-12-08）
+
+上方四顆路徑鈕（記住上次選的，localStorage `shareHtml_prefs.dest`），分享進來的內容同一份、可換路徑再存（完成畫面「同一則再存到別處」）：
+- 🙏 **PUSH**：同上（`addItem`，週期／標籤／備註）。
+- ⭐ **候選區**：打禱告卡 `doPost` 的 `{action:'addHighlightCandidate',text}`，換行變空白、最多 80 字（超過要先刪短才送，畫面有字數）。
+- 📅 **日曆**：不打後端，跟 all.html「加入日曆」一樣開 Google 日曆新增畫面（FT 日曆、不重複、Android 用 intent），標題預設第一行、說明＝全文、開始時間預設下一個 15 分鐘整點可改；要在日曆裡按儲存才算存好。
+- 🌐 **代禱表單**：打 dg-network `doPost` 的 `{action:'addNetworkItem',name,note,cycle}`（`Zephyr朗讀.js` 的 doPost），姓名預設取第一段引號或第一行冒號前（可改），訊息放備註；姓名已在就只接備註。週期用網絡的選項（只對新加入的人有效）。
+送失敗（逾時／網路）的存 `shareHtml_pending`（`{dest,payload}`，舊格式當 PUSH），下次打開重送；後端明確拒絕（例如候選區滿了）直接顯示不排隊。App 名稱改成「存成禱告」（manifest `id` 不變，已安裝的 Chrome 會自己更新名稱，可能要過一陣子或重裝）。兩邊後端靠 workflow 自動發布。
+
 ## 待辦超過 100 筆只抓到前 100 筆（2026-11-26 修）
 
 Google Tasks API 一次最多回 100 筆，`getTodayTasksList`／`getDrawState` 以前只抓第一頁：未完成超過 100 筆時，all.html 的 📋＋💬 加起來永遠是 100，完成幾十項後重新整理，後面沒抓到的補上來，看起來像「完成沒生效、又變回 14／86」（其實完成都有成功）。現在改用 `listAllOpenTasks_()` 依 `nextPageToken` 翻頁抓全部（上限 2000）。today.html／nonwork.html／home.html 抽任務也一起受惠。後端靠 workflow 自動發布。
