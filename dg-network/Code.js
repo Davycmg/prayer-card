@@ -83,6 +83,11 @@ function doGet(e) {
   const action = e.parameter.action;
   const view = e.parameter.view;
 
+  // 朗讀字數：預設用排版好的網頁顯示，&format=json 才回原始 JSON（Zephyr朗讀.js）
+  if (action === 'getTtsUsage' && e.parameter.format !== 'json') {
+    return renderTtsUsagePage_();
+  }
+
   // 帶 action 參數 → 代禱卡片專用的資料 API（回傳 JSON）
   if (action) {
     return handleCardApi_(e, action);
