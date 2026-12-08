@@ -346,7 +346,7 @@ function renderCard() {
     + '<span class="badge">第 ' + (pos + 1) + ' 項 / 共 ' + dueItems.length + ' 項</span>'
     + (groupName ? ' <a class="badge" style="background:#3d4a5c;text-decoration:none" href="?name=' + encodeURIComponent(it.name) + '">' + esc(it.name) + '</a>' : '')
     + '<textarea id="text" rows="3">' + esc(it.text) + '</textarea>'
-    + '<label class="small">週期' + (it.ownCycle ? '' : '（沿用' + esc(it.name) + '的週期）') + '</label>' + cycleSelectHtml(it.cycle)
+    + '<label class="small">週期</label>' + cycleSelectHtml(it.cycle)
     + '<div class="meta">' + (it.lastDate ? '上次禱告 ' + esc(it.lastDate) : '還沒禱告過') + '</div>'
     + '<div class="row"><button class="big complete" id="done">✅ 完成</button></div>'
     + '<div class="row"><button class="big nav" id="prev">◀ 上一項</button><button class="big nav" id="next">下一項 ▶</button></div>'
@@ -385,7 +385,7 @@ function addBoxHtml() {
   const who = groupName
     ? '<select id="newWho" style="flex:0 0 auto;width:auto">' + groupMembers.map(m => '<option>' + esc(m) + '</option>').join('') + '</select>'
     : '';
-  return '<div class="add">' + who + '<input type="text" id="newItem" placeholder="新增事項（會加在備註最後一行）"><button class="btn" id="addBtn">＋ 新增</button></div>';
+  return '<div class="add">' + who + '<input type="text" id="newItem" placeholder="新增事項"><button class="btn" id="addBtn">＋ 新增</button></div>';
 }
 function bindAdd() {
   const input = document.getElementById('newItem');
