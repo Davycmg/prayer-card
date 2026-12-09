@@ -99,6 +99,8 @@ Google Sheets + Apps Script 禱告卡片工具。`.clasp.json`、`.github/workfl
 
 Highlight 改成 12 格（2026-12-04，第 1 格仍是 Google Task；前端 `HIGHLIGHT_MAX`、後端 `HIGHLIGHT_MAX_ITEMS`=11）。點擊改成 `attachMultiTap` 數次數（每下間隔 400ms 內算連續，停 400ms 後才執行，才分得出兩下／三下）：Highlight 點兩下＝移回候選區第一個空格（`moveHighlightToCandidate`，候選區已有就只拿掉）；候選區點兩下＝移到 Highlight、點三下＝刪除（`removeCandidate`）。都立即存檔。
 
+候選區點三下改成「輸出到 PUSH」（2026-12-09，`exportCandidateToPush`）：打 `addItem` 新增到「表單回覆 1」（週期每月、沒有標籤／備註，不重試避免重複），成功後才從候選區拿掉並存檔、重抓「🆕 最新輸入的禱告」；失敗就留在候選區。不再提供點三下刪除（要刪就清空那格）。純前端，merge 進 main 就生效。
+
 Highlight／候選區自動補位（2026-12-07）：清單不留空格，刪掉、移走或清空一格，後面的自動往前補（首頁 `compactHighlightForm()`，打開設定、改完離開格子、儲存時都會整理；後端 `saveHighlightSettings`／`addHighlightCandidate` 也用 `compactHighlightList_()` 去掉空格）。
 
 all.html「⭐ Highlight」來源（2026-12-07）：篩選列最後一顆，把 Highlight（第 1 格 Google Task 不算）與候選區每一格當一張卡片（標示「⭐ Highlight」或「📝 Highlight 候選區」），**沒有週期**。後端 `getHighlightEntries`；改文字＝`updateHighlightEntry`（`kind` item／cand、`index`、`expect` 舊文字，對不上改找同文字）、刪除＝`removeHighlightEntry`（拿掉後往前補位），都進操作歷程可復原（刪除的復原是插回原位置）。「完成」＝今天先不看，只記這台裝置 localStorage `allHtml_highlightDone`，隔天又出現。這種卡片不顯示「⭐ 進入 Highlight 候選區」。後端靠 workflow 自動發布。
