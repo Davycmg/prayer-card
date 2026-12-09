@@ -541,3 +541,46 @@ function handleNoteItemApi_(e, action) {
     default: return undefined;
   }
 }
+
+// ── 自禱頁的 Google 網址（2026-12-09）──
+// <部署網址>?view=self&k=代碼：從 GitHub Pages 抓 person.html（同一份程式，只改一處），
+// 把 ?k= 用 window.__PERSON_QS 注入（HtmlService 的 iframe 讀不到外層網址參數）。
+const SELF_PRAY_SOURCE_URL_ = 'https://davycmg.github.io/prayer-card/person.html';
+function serveSelfPrayPage_(e) {
+  const k = String((e && e.parameter && e.parameter.k) || '').trim();
+  const page = (title, body) => HtmlService.createHtmlOutput(
+    '<div style="font-family:sans-serif;padding:24px;text-align:center;color:#555">' + body + '</div>')
+    .setTitle(title).addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(k)) return page('自禱頁', '這個連結不完整，請跟分享給你的人要新的連結。');
+  let name;
+  try { name = nameFromNoteItemToken_(k); } catch (err) { return page('自禱頁', err.message); }
+
+  const html = fetchSelfPraySource_();
+  if (!html) return page('自禱頁', '頁面暫時載入失敗，請稍後重新整理。');
+  const inject = '<script>window.__PERSON_QS = ' + JSON.stringify('?k=' + k) + ';</script>';
+  const out = html.replace(/<script/i, inject + '<script');
+  return HtmlService.createHtmlOutput(out)
+    .setTitle('🌿 為' + name + '禱告')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+// 快取 10 分鐘（改了 person.html 最多 10 分鐘後生效）；抓失敗時用 6 小時的備份
+function fetchSelfPraySource_() {
+  const cache = CacheService.getScriptCache();
+  const fresh = cache.get('selfPrayHtml');
+  if (fresh) return fresh;
+  try {
+    const res = UrlFetchApp.fetch(SELF_PRAY_SOURCE_URL_ + '?t=' + Date.now(), { muteHttpExceptions: true });
+    if (res.getResponseCode() === 200) {
+      const text = res.getContentText('UTF-8');
+      if (text.length < 95000) {
+        cache.put('selfPrayHtml', text, 600);
+        cache.put('selfPrayHtmlBackup', text, 21600);
+      }
+      return text;
+    }
+    console.log('抓 person.html 失敗：HTTP ' + res.getResponseCode());
+  } catch (err) {
+    console.log('抓 person.html 失敗：' + err);
+  }
+  return cache.get('selfPrayHtmlBackup');
+}

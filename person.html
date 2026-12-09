@@ -62,7 +62,8 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbxVIblgOu-oH0viw2Poowfd
 const CYCLES = ['每天','每兩天','每三天','每四天','每五天','每週','每兩週','每月','每兩個月','每季','每半年','每年'];
 const app = document.getElementById('app');
 const statusEl = document.getElementById('status');
-const params = new URLSearchParams(location.search);
+// 從 Google 網址（dg-network ?view=self）打開時，參數由伺服器注入 window.__PERSON_QS
+const params = new URLSearchParams(window.__PERSON_QS || location.search);
 let personName = (params.get('name') || '').replace(/\s+/g, ' ').trim();
 const shareToken = (params.get('k') || '').trim();
 let isAdmin = false;
@@ -307,7 +308,7 @@ function showShareLink(reset) {
   box.innerHTML = '<div class="meta" style="text-align:center">產生連結中…</div>';
   api({ action: 'getNoteItemShareToken', name: personName, reset: reset ? '1' : '' }, !reset)
     .then(d => {
-      const url = location.origin + location.pathname + '?k=' + encodeURIComponent(d.k);
+      const url = API_URL + '?view=self&k=' + encodeURIComponent(d.k); // Google 網址（舊的 github 連結也照樣能用）
       box.innerHTML = '<div class="card" style="padding:14px;margin-bottom:12px">'
         + '<div class="meta">把這個連結給「' + esc(personName) + '」：只看得到他自己的事項，看不到名單和別人。</div>'
         + '<input type="text" id="shareUrl" readonly style="margin:8px 0" value="' + esc(url) + '">'
