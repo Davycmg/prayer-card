@@ -93,6 +93,11 @@ function doGet(e) {
     return handleCardApi_(e, action);
   }
 
+  // view=self&k=代碼 → 自禱頁（Google 網址版，內容抓 GitHub Pages 的 person.html，代禱事項.js）
+  if (view === 'self') {
+    return serveSelfPrayPage_(e);
+  }
+
   // view=card → 代禱卡片網頁
   if (view === 'card') {
     const tmpl = HtmlService.createTemplateFromFile('CardIndex');

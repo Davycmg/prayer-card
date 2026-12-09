@@ -374,4 +374,5 @@ all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片�
 - 名單頁、`?name=`、`?group=` 只在開過 all.html 的裝置能用（all.html 載入時設 localStorage `personHtml_admin=1`）；其他裝置打開只看到「需要專屬連結」。
 - **朗讀**（2026-12-08）：person.html 改用 Gacrux（同 all.html，POST dg-network `{action:'tts',voice:'Gacrux'}`，同一段文字只抓一次、預抓下一項，失敗該段改用內建語音、連續 3 次失敗整頁改內建）。每項唸三遍「遍數→事項。週期」，個人頁／自禱頁不唸姓名，群組頁才唸。
 - **自禱頁預設週期每天**（2026-12-08，`SELF_PRAY_DEFAULT_CYCLE_`）：`?k=` 模式下，沒有自己週期的事項一律當「每天」（不沿用這個人在網絡的週期），還沒有紀錄的事項今天就出現（不跟著主表 G 欄）；完成時也照每天算下次。`?name=`／群組頁／all.html 照舊沿用這個人的週期。改過週期的事項（「代禱事項」C 欄有值）各頁都用自己的週期。
+- **Google 網址（2026-12-09）**：`<dg-network 部署網址>?view=self&k=代碼`（`serveSelfPrayPage_()`，`代禱事項.js`）用 UrlFetchApp 抓 GitHub Pages 的 person.html（CacheService 快取 10 分鐘＋6 小時備份），把 `?k=` 注入成 `window.__PERSON_QS` 再回傳，所以只維護 person.html 一份；改了 person.html，Google 網址最多 10 分鐘後跟上。「🔗 給本人的連結」現在產生 Google 網址，舊的 `github.io/…/person.html?k=` 照樣能用。頁面上方會有 Apps Script 的灰字提示，拿不掉。
 - 限制：這是擋一般使用者，不是真的登入保護——dg-network 的 API 本來就是公開網址（all.html 的 `getAllItems` 等也一樣），懂技術的人直接打 API 仍可讀到資料。
