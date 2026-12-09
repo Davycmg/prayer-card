@@ -392,7 +392,7 @@
   <h3>⚙️ 今天的 Highlight 設定</h3>
   <div class="hl-group-title">⭐ Highlight（參加抽籤；點兩下移回候選區）</div>
   <div id="highlightInputs" class="hl-grid"></div>
-  <div class="hl-group-title">📝 候選區（不抽籤，先記著；點兩下移到上面參加抽籤、點三下刪除）</div>
+  <div class="hl-group-title">📝 候選區（不抽籤，先記著；點兩下移到上面參加抽籤、點三下輸出到 PUSH 並從候選區拿掉）</div>
   <div id="highlightCandidateInputs" class="hl-grid hl-candidates"></div>
   <div id="highlightMoveStatus" class="hl-move-status"></div>
   <label class="hl-minutes">每次計時
@@ -830,7 +830,7 @@ function openHighlightSettings() {
     input.placeholder = `候選 ${i + 1}`;
     input.value = settings.candidates[i] || '';
     attachMultiTap(input, n => {
-      if (n >= 3) removeCandidate(input);
+      if (n >= 3) exportCandidateToPush(input);
       else if (n === 2) moveCandidateToHighlight(input);
     });
     input.addEventListener('change', compactHighlightForm);
@@ -843,7 +843,7 @@ function openHighlightSettings() {
   document.getElementById('highlightSettings').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// 點幾下（2026-12-03／12-04）：候選區點兩下 → 移到 Highlight；候選區點三下 → 刪除；Highlight 點兩下 → 回到候選區。
+// 點幾下（2026-12-03／12-04）：候選區點兩下 → 移到 Highlight；候選區點三下 → 輸出到 PUSH（2026-12-09，原本是刪除）；Highlight 點兩下 → 回到候選區。
 // 手機上 dblclick 不可靠，所以自己數 click：每下間隔 400ms 內算連續，最後一下之後停 400ms 才依次數執行
 // （要等一下，才分得出是兩下還是三下）。
 function attachMultiTap(input, handler) {
@@ -899,7 +899,38 @@ function moveHighlightToCandidate(itemInput) {
   saveHighlightFormNow(status);
 }
 
-// 候選區點三下 → 刪除這一格，接著直接存
+// 候選區點三下（2026-12-09）→ 輸出到 PUSH（「表單回覆 1」，週期每月、沒有標籤／備註），成功後從候選區拿掉並存檔
+let candidateExporting = false;
+async function exportCandidateToPush(candInput) {
+  const status = document.getElementById('highlightMoveStatus');
+  const text = candInput.value.trim();
+  if (!text || candidateExporting) return;
+  candInput.blur();
+  candidateExporting = true;
+  status.textContent = `輸出「${text}」到 PUSH 中...`;
+  try {
+    // 不重試：避免重複新增
+    const url = MULTI_API_URL + '?' + new URLSearchParams({ action: 'addItem', text: text, cycle: 'M每月', note: '', tag: '', _t: Date.now() }).toString();
+    const res = await fetch(url);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    if (data.success === false) throw new Error('新增失敗');
+  } catch (err) {
+    status.textContent = `輸出「${text}」到 PUSH 失敗，候選區保留不動：` + err.message;
+    candidateExporting = false;
+    return;
+  }
+  candidateExporting = false;
+  // 輸出期間格子可能被改過：找同文字的那格拿掉
+  const target = candInput.value.trim() === text ? candInput
+    : Array.from(document.querySelectorAll('.hl-candidate-input')).find(el => el.value.trim() === text);
+  if (target) target.value = '';
+  status.textContent = `已把「${text}」輸出到 PUSH，並從候選區拿掉，儲存中...`;
+  saveHighlightFormNow(status);
+  if (typeof loadRecentItems === 'function') setTimeout(() => loadRecentItems().catch(() => {}), 500);
+}
+
+// （舊）候選區刪除這一格，接著直接存（2026-12-09 起點三下改成輸出到 PUSH，這個函式暫不使用）
 function removeCandidate(candInput) {
   const status = document.getElementById('highlightMoveStatus');
   const text = candInput.value.trim();
