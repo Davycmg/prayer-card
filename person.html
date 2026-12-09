@@ -384,7 +384,7 @@ function addBoxHtml() {
   const who = groupName
     ? '<select id="newWho" style="flex:0 0 auto;width:auto">' + groupMembers.map(m => '<option>' + esc(m) + '</option>').join('') + '</select>'
     : '';
-  return '<div class="add">' + who + '<input type="text" id="newItem" placeholder="新增事項"><button class="btn" id="addBtn">＋ 新增</button></div>';
+  return '<div class="add">' + who + '<input type="text" id="newItem" placeholder="' + esc(groupName ? '新增禱告事項' : '新增 ' + personName + '的禱告事項') + '"><button class="btn" id="addBtn">＋ 新增</button></div>';
 }
 function bindAdd() {
   const input = document.getElementById('newItem');
