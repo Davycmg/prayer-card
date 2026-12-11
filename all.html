@@ -2797,14 +2797,14 @@ armConfirmButton(document.getElementById('hlToPushBtn'), '再按一次：輸出�
     });
 });
 
-// ===== 📖 經文卡片「📤 存到 PUSH」（2026-12-11）：經文＋（書卷 章:節）新增到「表單回覆 1」，週期每月；經文本身不完成 =====
+// ===== 📖 經文卡片「📤 存到 PUSH」（2026-12-11）：經文＋（書卷 章:節）新增到「表單回覆 1」，週期每三天；經文本身不完成 =====
 armConfirmButton(document.getElementById('bibleToPushBtn'), '再按一次：存到 PUSH', () => {
   const item = currentItem();
   if (!item || item.source !== 'bible') return;
   const text = item.text + '（' + item.book + ' ' + item.ch + ':' + item.vl + '）';
   showStatus('存到 PUSH 中…', true);
-  apiCallWithRetry(MULTI_API_URL, { action: 'addItem', text, cycle: 'M每月', note: '', tag: '', _label: '經文存到 PUSH' })
-    .then(() => showStatus('已存到 PUSH（週期每月）✓'))
+  apiCallWithRetry(MULTI_API_URL, { action: 'addItem', text, cycle: '3每三天', note: '', tag: '', _label: '經文存到 PUSH' })
+    .then(() => showStatus('已存到 PUSH（週期每三天）✓'))
     .catch(err => showStatus('存到 PUSH 失敗：' + err.message, true));
 });
 
