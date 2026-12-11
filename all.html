@@ -411,6 +411,7 @@
 
 <div class="quad-actions" id="highlightCandRow" style="display:none;">
   <button class="quad-btn" id="toHighlightCandBtn">⭐ 進入 Highlight 候選區</button>
+  <button class="quad-btn" id="bibleToPushBtn" style="display:none;">📤 存到 PUSH</button>
 </div>
 
 <!-- ⭐ Highlight 卡片專用（2026-12-07）：在 Highlight／候選區之間搬、或輸出到 PUSH（表單回覆 1）並刪除 -->
@@ -2186,6 +2187,7 @@ function renderFromView(pos) {
   // 「⭐ 進入 Highlight 候選區」：所有來源都有（2026-12-03）；本身就是 Highlight 的不用
   el.highlightCandRow.style.display = item.source === 'highlight' ? 'none' : 'flex';
   el.highlightMoveRow.style.display = item.source === 'highlight' ? 'flex' : 'none';
+  document.getElementById('bibleToPushBtn').style.display = item.source === 'bible' ? '' : 'none';
   if (item.source === 'highlight') {
     document.getElementById('hlToCandBtn').style.display = item.kind === 'item' ? '' : 'none';
     document.getElementById('hlToItemBtn').style.display = item.kind === 'cand' ? '' : 'none';
@@ -2793,6 +2795,17 @@ armConfirmButton(document.getElementById('hlToPushBtn'), '再按一次：輸出�
       allItems.push(item);
       applyFilter();
     });
+});
+
+// ===== 📖 經文卡片「📤 存到 PUSH」（2026-12-11）：經文＋（書卷 章:節）新增到「表單回覆 1」，週期每月；經文本身不完成 =====
+armConfirmButton(document.getElementById('bibleToPushBtn'), '再按一次：存到 PUSH', () => {
+  const item = currentItem();
+  if (!item || item.source !== 'bible') return;
+  const text = item.text + '（' + item.book + ' ' + item.ch + ':' + item.vl + '）';
+  showStatus('存到 PUSH 中…', true);
+  apiCallWithRetry(MULTI_API_URL, { action: 'addItem', text, cycle: 'M每月', note: '', tag: '', _label: '經文存到 PUSH' })
+    .then(() => showStatus('已存到 PUSH（週期每月）✓'))
+    .catch(err => showStatus('存到 PUSH 失敗：' + err.message, true));
 });
 
 // ===== 以下四個功能只有「多方禱告」的後端支援，只會在 source === 'multi' 時顯示 =====
