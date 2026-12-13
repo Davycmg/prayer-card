@@ -45,6 +45,14 @@ function doPost(e) {
       return linelogOut_({ error: String(err) });
     }
   }
+  // all.html 經文進度跨裝置同步（2026-12-13，經文進度.gs）：{action:'syncBibleProgress', progress}
+  if (body && body.action === 'syncBibleProgress') {
+    try {
+      return linelogOut_(syncBibleProgress(body.progress));
+    } catch (err) {
+      return linelogOut_({ error: String(err) });
+    }
+  }
   // share.html「⭐ 候選區」路徑（2026-12-08）：跟 GET ?action=addHighlightCandidate 一樣公開
   if (body && body.action === 'addHighlightCandidate') {
     try {
