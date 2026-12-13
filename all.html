@@ -913,7 +913,71 @@ function markBibleDone(item) {
   if (!list.includes(item.ref)) list.push(item.ref);
   if (list.length >= item.dayTotal && !pr.finished.includes(item.planDate)) pr.finished.push(item.planDate);
   saveBibleProgress(pr);
+  scheduleBibleSync();
 }
+
+// ===== 經文進度跨裝置同步（2026-12-13，後端 經文進度.gs）=====
+// 每台裝置照樣先記 localStorage，再把整份進度 POST 給禱告卡 syncBibleProgress；後端跟已存的合併
+// （start 取較晚、done／finished 取聯集）後回傳，前端再跟本機合併。同一份重送結果不變，失敗下次再送就好。
+// 時機：載入時（最多等 BIBLE_SYNC_LOAD_WAIT_MS，等不到先用本機的）、每次完成後 1.5 秒（連續完成合併成一次）、
+// 回到前景時。別台讀過的節會從目前清單拿掉（朗讀中先不動，免得打亂連禱）。
+const BIBLE_SYNC_LOAD_WAIT_MS = 6000;
+function mergeBibleProgress(a, b) {
+  if (!b || typeof b.start !== 'string') return a;
+  const start = a.start > b.start ? a.start : b.start;
+  const finished = Array.from(new Set((a.finished || []).concat(b.finished || []))).filter(x => x >= start).sort();
+  const done = {};
+  [a.done || {}, b.done || {}].forEach(src => Object.keys(src).forEach(k => {
+    if (k < start || finished.includes(k) || !Array.isArray(src[k])) return;
+    const list = done[k] || (done[k] = []);
+    src[k].forEach(r => { if (!list.includes(r)) list.push(r); });
+  }));
+  return { start, done, finished };
+}
+function syncBibleProgressNow(timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 20000);
+  return fetch(MULTI_API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: 'syncBibleProgress', progress: loadBibleProgress() }),
+    signal: controller.signal
+  }).then(res => res.text()).then(t => {
+    const data = JSON.parse(t);
+    if (data.error) throw new Error(data.error);
+    // 回來時本機可能又多完成幾節，重新讀一次本機再合併
+    const pr = mergeBibleProgress(loadBibleProgress(), data.progress);
+    saveBibleProgress(pr);
+    return pr;
+  }).finally(() => clearTimeout(timer));
+}
+let bibleSyncTimer = null;
+function scheduleBibleSync() {
+  clearTimeout(bibleSyncTimer);
+  bibleSyncTimer = setTimeout(() => {
+    syncBibleProgressNow().then(pruneBibleItemsReadElsewhere).catch(err => console.warn('經文進度同步失敗', err));
+  }, 1500);
+}
+function bibleItemIsRead(pr, it) {
+  return it.planDate < pr.start || pr.finished.includes(it.planDate) || (pr.done[it.planDate] || []).includes(it.ref);
+}
+function pruneBibleItemsReadElsewhere(pr) {
+  if (autoPlayActive) return;
+  const gone = allItems.filter(it => it.source === 'bible' && bibleItemIsRead(pr, it));
+  if (!gone.length) return;
+  const cur = currentItem();
+  allItems = allItems.filter(it => !gone.includes(it));
+  viewItems = viewItems.filter(it => !gone.includes(it));
+  if (viewItems.length === 0) { renderEmptyState(); updateBreakdown(); return; }
+  let pos = cur ? viewItems.indexOf(cur) : -1;
+  if (pos === -1) pos = Math.min(cachePos, viewItems.length - 1);
+  renderFromView(pos);
+  updateBreakdown();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !allItems.some(it => it.source === 'bible')) return;
+  syncBibleProgressNow().then(pruneBibleItemsReadElsewhere).catch(() => {});
+});
 let bibleTodayLabel = '';
 let bibleTodayTotal = 0;
 function fetchBibleDay(dateStr) {
@@ -925,6 +989,16 @@ function fetchBibleDay(dateStr) {
     });
 }
 function loadBibleToday() {
+  // 先跟伺服器同步（別台裝置讀過的就不列），等太久或失敗就先用本機的
+  return Promise.race([
+    // 等不到的話，晚回來的結果照樣拿掉別台已讀的（那時清單已經建好）
+    syncBibleProgressNow(BIBLE_SYNC_LOAD_WAIT_MS + 15000)
+      .then(pr => { setTimeout(() => pruneBibleItemsReadElsewhere(pr), 0); return pr; })
+      .catch(err => console.warn('經文進度同步失敗', err)),
+    new Promise(r => setTimeout(r, BIBLE_SYNC_LOAD_WAIT_MS))
+  ]).then(buildBibleItems);
+}
+function buildBibleItems() {
   const pr = loadBibleProgress();
   const today = bibleTodayKey();
   const earliest = new Date(); earliest.setDate(earliest.getDate() - (BIBLE_MAX_BACKLOG_DAYS - 1));

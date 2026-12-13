@@ -321,7 +321,8 @@ all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片�
 
 篩選列在「💬 LINE」右邊多一顆「📖 經文」：今天的讀經進度（`bible/plan-2026.txt`，照台北真理堂 2026 讀經進度表圖片轉錄，含詩篇／箴言）一節一個項目。經文是 eBible.org 的「新標點和合本」上帝版（`cmn-cu89t`，public domain，原檔 `bible/cmn-cu89t_vpl.txt`；`[ ]` 補充字的括號、詩體空白已拿掉）。`python3 bible/build_days.py bible/cmn-cu89t_vpl.txt` 產生 `bible/days/MM-DD.json`（365 天，只看月日，明年沿用；2/29 沒有），同時檢查詩篇／箴言以外每一章剛好讀一次。純靜態檔，GitHub Pages 提供，不打 Apps Script（`bible/**` 已加進 `.claspignore`）。
 
-- 「完成」只記在這台裝置 localStorage `allHtml_bibleProgress`（`start`＝最早還沒讀完的一天、`done`＝各天已讀的節、`finished`＝已讀完的天），不經過防誤觸，不進操作歷程、沒有復原。**沒讀完的留到隔天**（同日改）：載入時從 `start` 到今天每天的檔案都抓、扣掉已讀的，舊的排前面，卡片右上標「（12/2 進度）」；一天讀完 `start` 就往後推。最多往回 60 天（`BIBLE_MAX_BACKLOG_DAYS`）。上一版的 `allHtml_bibleDone` 會自動轉過來。
+- 「完成」記在 localStorage `allHtml_bibleProgress`（2026-12-13 起跨裝置同步，見下）（`start`＝最早還沒讀完的一天、`done`＝各天已讀的節、`finished`＝已讀完的天），不經過防誤觸，不進操作歷程、沒有復原。**沒讀完的留到隔天**（同日改）：載入時從 `start` 到今天每天的檔案都抓、扣掉已讀的，舊的排前面，卡片右上標「（12/2 進度）」；一天讀完 `start` 就往後推。最多往回 60 天（`BIBLE_MAX_BACKLOG_DAYS`）。上一版的 `allHtml_bibleDone` 會自動轉過來。
+- **跨裝置同步（2026-12-13，`經文進度.gs`）**：進度除了 localStorage，也存到禱告卡試算表分頁「經文進度」A1（JSON，第一次自動建立）。前端 POST（`text/plain`）`{action:'syncBibleProgress',progress}` 到禱告卡 `doPost`（`LINE通知記錄.gs` 開頭，公開不用金鑰），後端跟已存的合併（`start` 取較晚的、`done`／`finished` 取聯集、比 start 早的丟掉，ScriptLock）後回傳，前端再跟本機合併。時機：載入時（最多等 6 秒，等不到先用本機的，晚回來再拿掉）、每次完成後 1.5 秒（連續完成合併一次）、回到前景時；別台讀過的節從清單拿掉（朗讀中先不動）。同步失敗只記 console，下次再送。後端靠 workflow 自動發布。
 - 合併節：和合本有 70 處兩節印成一節（例如詩135:1-2），`bible/verse-bridges.txt`（從 eBible USFM 抽出）讓 build 把 ref 標成 `1-2`（JSON 的 `vl`）。徒8:37 等和合本正文本來就沒有的節不會出現。
 - 篩選鈕「📖 經文」沒選時朗讀不會唸經文（開始朗讀時會提示）；上一版只有「全部」才自動選經文，所以 2026-12-04 一次性幫所有篩選加上經文（`allHtml_bibleFilterOn` 記已做過）。
 - 經文卡片文字下方顯示統計（`renderBibleStats()`，2026-12-04）：「📊 今天（該1-2；詩137）已讀 4／47 節（9%），剩 43 節；前幾天還有 N 節沒讀」，上方 📖 數字是剩下要讀的總節數。今天已讀完的那天也會抓檔案（只為了總節數），`finished` 裡的日子不再列出。
