@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🔗</text></svg>">
+  <style>
+    body { font-family: 'Roboto', 'Noto Sans TC', sans-serif; max-width: 520px; margin: 24px auto; padding: 0 16px; color: #333; }
+    h2 { color: #4a3b8f; margin-bottom: 4px; }
+    h3 { color: #4a3b8f; margin: 28px 0 8px; }
+    p.desc { color: #777; font-size: 13px; margin-top: 0; }
+    label { display: block; margin-top: 12px; font-weight: 500; font-size: 14px; }
+    input[type=text], textarea { width: 100%; padding: 8px; margin-top: 4px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 6px; font-size: 15px; font-family: inherit; }
+    textarea { min-height: 110px; }
+    button { padding: 9px 14px; border: none; border-radius: 6px; background: #4a3b8f; color: #fff; font-size: 15px; cursor: pointer; }
+    button.sub { background: #ece9f7; color: #4a3b8f; font-size: 13px; padding: 6px 10px; }
+    button:disabled { opacity: .5; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+    .preview { font-size: 13px; color: #4a3b8f; margin-top: 6px; }
+    .result { margin-top: 16px; padding: 12px; border: 2px solid #4a3b8f; border-radius: 8px; background: #faf9ff; display: none; }
+    .url { word-break: break-all; font-size: 13px; background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 8px; margin-top: 6px; user-select: all; }
+    .err { color: #c0392b; font-size: 14px; margin-top: 8px; min-height: 18px; }
+    .item { padding: 10px 12px; border: 1px solid #e0ddf0; border-radius: 8px; background: #faf9ff; margin-bottom: 10px; }
+    .item .t { font-weight: 700; color: #4a3b8f; }
+    .item .n { font-size: 13px; color: #555; margin-top: 4px; }
+    .edit { margin-top: 8px; display: none; }
+    a { color: #4a3b8f; }
+  </style>
+</head>
+<body>
+  <h2>🔗 RPG 產生器</h2>
+  <p class="desc">輸入名稱和幾個姓名，產生一個固定名單的代禱表單永久網址（同 <code>?form=fixed</code> 那種）。</p>
+
+  <label>RPG 名稱</label>
+  <input type="text" id="title" maxlength="40" placeholder="例如：週三晚上RPG">
+
+  <label>姓名（一行一位，或用逗號、頓號、空白分開）</label>
+  <textarea id="names" placeholder="王小明&#10;陳大華&#10;李美玲"></textarea>
+  <div class="preview" id="preview"></div>
+
+  <div class="row"><button id="createBtn">產生網址</button></div>
+  <div class="err" id="err"></div>
+
+  <div class="result" id="result">
+    <div>✅ 已建立「<span id="rTitle"></span>」</div>
+    <div class="url" id="rUrl"></div>
+    <div class="row">
+      <button class="sub" id="rCopy">📋 複製網址</button>
+      <a id="rOpen" target="_blank">打開 →</a>
+    </div>
+  </div>
+
+  <h3>現有的 RPG</h3>
+  <div id="list">載入中…</div>
+
+<script>
+  function parseNames(s) {
+    const out = [];
+    String(s || '').split(/[\n,，、;；\s]+/).forEach(n => {
+      n = n.trim();
+      if (n && out.indexOf(n) === -1) out.push(n);
+    });
+    return out;
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function copyText(text, btn) {
+    const done = () => { const o = btn.textContent; btn.textContent = '✅ 已複製'; setTimeout(() => btn.textContent = o, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, () => fallback());
+    } else fallback();
+    function fallback() {
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) { prompt('複製這個網址：', text); }
+      ta.remove();
+    }
+  }
+
+  const namesEl = document.getElementById('names');
+  namesEl.addEventListener('input', () => {
+    const list = parseNames(namesEl.value);
+    document.getElementById('preview').textContent = list.length ? list.length + ' 位：' + list.join('、') : '';
+  });
+
+  document.getElementById('createBtn').onclick = () => {
+    const title = document.getElementById('title').value.trim();
+    const names = parseNames(namesEl.value);
+    const err = document.getElementById('err');
+    err.textContent = '';
+    if (!title) { err.textContent = '請輸入 RPG 名稱'; return; }
+    if (!names.length) { err.textContent = '請至少輸入一位姓名'; return; }
+    const btn = document.getElementById('createBtn');
+    btn.disabled = true; btn.textContent = '建立中…';
+    google.script.run
+      .withSuccessHandler(r => {
+        btn.disabled = false; btn.textContent = '產生網址';
+        document.getElementById('rTitle').textContent = r.title + '（' + r.names.length + ' 位）';
+        document.getElementById('rUrl').textContent = r.url;
+        document.getElementById('rOpen').href = r.url;
+        document.getElementById('rCopy').onclick = e => copyText(r.url, e.target);
+        document.getElementById('result').style.display = 'block';
+        document.getElementById('title').value = '';
+        namesEl.value = '';
+        document.getElementById('preview').textContent = '';
+        loadList();
+      })
+      .withFailureHandler(e => {
+        btn.disabled = false; btn.textContent = '產生網址';
+        err.textContent = '建立失敗：' + (e && e.message || e);
+      })
+      .createRpg(title, names);
+  };
+
+  function loadList() {
+    google.script.run
+      .withSuccessHandler(renderList)
+      .withFailureHandler(e => { document.getElementById('list').textContent = '載入失敗：' + (e && e.message || e); })
+      .getRpgRosters();
+  }
+
+  function renderList(list) {
+    const box = document.getElementById('list');
+    if (!list.length) { box.textContent = '還沒有 RPG'; return; }
+    box.innerHTML = '';
+    list.slice().reverse().forEach(r => {
+      const div = document.createElement('div');
+      div.className = 'item';
+      div.innerHTML =
+        '<div class="t">' + esc(r.title) + '</div>' +
+        '<div class="n">' + esc(r.names.join('、')) + '（' + r.names.length + ' 位）</div>' +
+        '<div class="url">' + esc(r.url) + '</div>' +
+        '<div class="row"><button class="sub c">📋 複製網址</button>' +
+        '<a href="' + esc(r.url) + '" target="_blank">打開 →</a>' +
+        '<button class="sub e">✏️ 編輯名單</button></div>' +
+        '<div class="edit"><label>名稱</label><input type="text" class="et" maxlength="40">' +
+        '<label>姓名</label><textarea class="en"></textarea>' +
+        '<div class="row"><button class="sub s">💾 儲存</button><span class="err em"></span></div></div>';
+      div.querySelector('.c').onclick = e => copyText(r.url, e.target);
+      const edit = div.querySelector('.edit');
+      div.querySelector('.e').onclick = () => {
+        const open = edit.style.display === 'block';
+        edit.style.display = open ? 'none' : 'block';
+        if (!open) {
+          div.querySelector('.et').value = r.title;
+          div.querySelector('.en').value = r.names.join('\n');
+        }
+      };
+      div.querySelector('.s').onclick = e => {
+        const btn = e.target, msg = div.querySelector('.em');
+        const title = div.querySelector('.et').value.trim();
+        const names = parseNames(div.querySelector('.en').value);
+        msg.textContent = '';
+        if (!title || !names.length) { msg.textContent = '名稱和名單都不能空白'; return; }
+        btn.disabled = true;
+        google.script.run
+          .withSuccessHandler(() => loadList())
+          .withFailureHandler(err => { btn.disabled = false; msg.textContent = '儲存失敗：' + (err && err.message || err); })
+          .setRpgNames(r.key, title, names);
+      };
+      box.appendChild(div);
+    });
+  }
+
+  loadList();
+</script>
+</body>
+</html>

@@ -111,6 +111,36 @@ function createRpg(title, names) {
   }
 }
 
+/** RPG 產生器（?view=rpg）用：整份換掉某個 RPG 的名稱與名單（可增減成員） */
+function setRpgNames(key, title, names) {
+  title = String(title || '').trim();
+  if (!title) throw new Error('名稱不能空白');
+  if (title.length > 40) throw new Error('RPG 名稱太長（最多 40 字）');
+  names = cleanRpgNames_(names);
+  if (!names.length) throw new Error('名單至少要一位');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const list = readRpgRosters_();
+    const roster = list.find(r => r.key === String(key || ''));
+    if (!roster) throw new Error('找不到這個 RPG');
+    if (list.some(r => r !== roster && r.title === title)) throw new Error('已經有叫「' + title + '」的 RPG');
+    roster.title = title;
+    roster.names = names;
+    writeRpgRosters_(list);
+    return { key: roster.key, title: title, names: names, url: rpgUrl_(roster.key) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** doGet 用：?view=rpg → RPG 產生器（輸入名稱＋姓名，產生永久網址） */
+function serveRpgMaker_() {
+  return HtmlService.createHtmlOutputFromFile('RPG產生器')
+    .setTitle('RPG 產生器')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
 /** doGet 用：?form=<key> 是 RPG 就回傳頁面，不是就回 null */
 function serveRpgPage_(key) {
   const roster = findRpgRoster_(key);
