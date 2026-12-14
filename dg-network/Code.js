@@ -117,6 +117,9 @@ function doGet(e) {
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }
 
+  // view=rpg → RPG 產生器：輸入幾個姓名，產生 ?form=<key> 永久網址（RPG名單.js）
+  if (view === 'rpg') return serveRpgMaker_();
+
   // view=card-fixed → 代禱卡片網頁（固定名單版，只顯示 FIXED_ROSTER_NAMES 那幾位，依指定順序）
   if (view === 'card-fixed') {
     const tmpl = HtmlService.createTemplateFromFile('CardIndexFixed');
