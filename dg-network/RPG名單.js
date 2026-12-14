@@ -111,7 +111,7 @@ function createRpg(title, names) {
   }
 }
 
-/** RPG 產生器（?view=rpg）用：整份換掉某個 RPG 的名稱與名單（可增減成員） */
+/** RPG紀錄表產生器（?view=rpg）用：整份換掉某個 RPG 的名稱與名單（可增減成員） */
 function setRpgNames(key, title, names) {
   title = String(title || '').trim();
   if (!title) throw new Error('名稱不能空白');
@@ -134,10 +134,10 @@ function setRpgNames(key, title, names) {
   }
 }
 
-/** doGet 用：?view=rpg → RPG 產生器（輸入名稱＋姓名，產生永久網址） */
+/** doGet 用：?view=rpg → RPG紀錄表產生器（輸入名稱＋姓名，產生永久網址） */
 function serveRpgMaker_() {
   return HtmlService.createHtmlOutputFromFile('RPG產生器')
-    .setTitle('RPG 產生器')
+    .setTitle('RPG紀錄表產生器')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
