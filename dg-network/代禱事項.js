@@ -464,7 +464,8 @@ function renameNoteItemPerson_(oldName, newName) {
 // 存文件屬性 NOTE_ITEM_SHARE_TOKENS（{ 姓名: 代碼 }）。帶 k 的請求一律只能動那個人的事項。
 const NOTE_ITEM_SHARE_KEY_ = 'NOTE_ITEM_SHARE_TOKENS';
 // 帶 k 時允許的 action（本人頁用得到的）；其他（名單、群組、進 all.html…）一律拒絕
-const NOTE_ITEM_TOKEN_ACTIONS_ = ['getNoteItems', 'addNoteItem', 'completeNoteItem', 'setNoteItemCycle', 'renameNoteItem', 'deleteNoteItem'];
+const NOTE_ITEM_TOKEN_ACTIONS_ = ['getNoteItems', 'addNoteItem', 'completeNoteItem', 'setNoteItemCycle', 'renameNoteItem', 'deleteNoteItem',
+  'getPrayPeople', 'completePrayPerson', 'setPrayPersonCycle']; // 後三個：👥 為人禱告（自禱名單.js）
 function getNoteItemShareTokens_() {
   try {
     const m = JSON.parse(PropertiesService.getDocumentProperties().getProperty(NOTE_ITEM_SHARE_KEY_) || '{}');
@@ -537,6 +538,9 @@ function handleNoteItemApi_(e, action) {
     case 'setNoteItemCycle': return setNoteItemCycle_(p.name, p.text, p.value);
     case 'renameNoteItem': return renameNoteItem_(p.name, p.text, p.value);
     case 'deleteNoteItem': return deleteNoteItem_(p.name, p.text);
+    case 'getPrayPeople': return getPrayPeople_(p.name);
+    case 'completePrayPerson': return completePrayPerson_(p.name, p.label);
+    case 'setPrayPersonCycle': return setPrayPersonCycle_(p.name, p.label, p.value);
     case 'restoreNoteItem': return restoreNoteItem_(p.name, p.text, p.index, p.state);
     default: return undefined;
   }
