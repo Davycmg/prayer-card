@@ -25,6 +25,8 @@
   .big { border: none; border-radius: 16px; padding: 14px; font-size: 20px; font-weight: bold; cursor: pointer; }
   .complete { background: var(--green); color: #fff; }
   .nav { background: #e5dccb; }
+  .less { background: #e8dccb; color: #6b4f3a; }
+  .more { background: #8b6a4e; color: #fff; }
   .speak { background: #3d4a5c; color: #fff; }
   .del { background: #fff; border: 1.5px solid var(--danger); color: var(--danger); }
   .del.armed { background: var(--danger); color: #fff; }
@@ -348,6 +350,7 @@ function renderPeopleTab() {
       + '<div class="pname">' + esc(pp.name) + '</div>'
       + (pp.note ? '<div class="meta" style="text-align:center;margin-bottom:8px">' + esc(pp.note) + '</div>' : '')
       + '<label class="small">週期</label>' + cycleSelectHtml(pp.cycle)
+      + '<div class="row"><button class="big less" id="pless">🔻 禱告更少</button><button class="big more" id="pmore">🔺 禱告更多</button></div>'
       + '<div class="row"><button class="big complete" id="pdone">✅ 完成</button></div>'
       + '<div class="row"><button class="big nav" id="pprev">◀ 上一位</button><button class="big nav" id="pnext">下一位 ▶</button></div>'
       + '<div class="row"><button class="big speak" id="pspeak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button></div>'
@@ -360,6 +363,8 @@ function renderPeopleTab() {
     const pp = duePeople[ppos];
     document.getElementById('cycle').addEventListener('change', e => changePersonCycle(pp, e.target.value));
     document.getElementById('pdone').addEventListener('click', () => completePerson(pp));
+    document.getElementById('pless').addEventListener('click', () => shiftAndComplete(pp, +1, true));
+    document.getElementById('pmore').addEventListener('click', () => shiftAndComplete(pp, -1, true));
     document.getElementById('pprev').addEventListener('click', () => { stopSpeak(); ppos--; renderPeopleTab(); });
     document.getElementById('pnext').addEventListener('click', () => { stopSpeak(); ppos++; renderPeopleTab(); });
     document.getElementById('pspeak').addEventListener('click', () => speaking ? stopSpeak(true) : startSpeak());
@@ -383,6 +388,17 @@ function completePerson(pp) {
   return write({ action: 'completePrayPerson', name: personName, label: pp.label })
     .then(d => { pp.nextDate = d.newDate || ''; showStatus('已完成，下次 ' + (d.newDate || '')); if (tab === 'people' && !speaking) renderPeopleTab(); })
     .catch(e => { pp.due = true; duePeople.push(pp); showStatus('完成失敗：' + e.message, true); renderTabs(); if (tab === 'people') renderPeopleTab(); });
+}
+
+// 禱告更多（週期縮短一格）／更少（拉長一格），然後完成；已經是最短／最長就只完成
+function shiftAndComplete(x, step, isPerson) {
+  let i = CYCLES.indexOf(x.cycle);
+  if (i === -1) i = CYCLES.indexOf('每週');
+  const value = CYCLES[Math.max(0, Math.min(CYCLES.length - 1, i + step))];
+  if (value !== x.cycle) {
+    if (isPerson) changePersonCycle(x, value); else changeCycle(x, value);
+  }
+  if (isPerson) completePerson(x); else complete(x);
 }
 
 function changePersonCycle(pp, value) {
@@ -440,6 +456,7 @@ function renderCard() {
     + (groupName ? ' <a class="badge" style="background:#3d4a5c;text-decoration:none" href="?name=' + encodeURIComponent(it.name) + '">' + esc(it.name) + '</a>' : '')
     + '<textarea id="text" rows="3">' + esc(it.text) + '</textarea>'
     + '<label class="small">週期</label>' + cycleSelectHtml(it.cycle)
+    + '<div class="row"><button class="big less" id="less">🔻 禱告更少</button><button class="big more" id="more">🔺 禱告更多</button></div>'
     + '<div class="row"><button class="big complete" id="done">✅ 完成</button></div>'
     + '<div class="row"><button class="big nav" id="prev">◀ 上一項</button><button class="big nav" id="next">下一項 ▶</button></div>'
     + '<div class="row"><button class="big speak" id="speak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button><button class="big del" id="del">🗑 刪除</button></div>'
@@ -448,6 +465,8 @@ function renderCard() {
   bindTextEdit(it, document.getElementById('text'));
   document.getElementById('cycle').addEventListener('change', e => changeCycle(it, e.target.value));
   document.getElementById('done').addEventListener('click', () => complete(it));
+  document.getElementById('less').addEventListener('click', () => shiftAndComplete(it, +1, false));
+  document.getElementById('more').addEventListener('click', () => shiftAndComplete(it, -1, false));
   document.getElementById('prev').addEventListener('click', () => { stopSpeak(); pos--; renderCard(); });
   document.getElementById('next').addEventListener('click', () => { stopSpeak(); pos++; renderCard(); });
   document.getElementById('speak').addEventListener('click', () => speaking ? stopSpeak(true) : startSpeak());
