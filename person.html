@@ -295,13 +295,13 @@ async function loadPerson() {
 }
 
 function renderPerson() {
-  document.title = (groupName ? '👥 為' + groupName : '🌿 為' + personName) + '禱告';
+  document.title = (groupName ? '👥 為' + groupName : '🌿' + personName + '的') + '禱告';
   app.innerHTML = (shareToken ? '' : '<a class="back" href="person.html">← 名單</a>')
     + (groupName
       ? '<h1>👥 為「' + esc(groupName) + '」禱告</h1>'
         + '<div class="sub">' + groupMembers.map(m => '<a href="?name=' + encodeURIComponent(m) + '" style="color:inherit">' + esc(m) + '</a>').join('、')
         + '<br>今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項</div>'
-      : '<h1>🌿 為「' + esc(personName) + '」禱告</h1>'
+      : '<h1>🌿' + esc(personName) + '的禱告</h1>'
         + '<div class="sub">今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項'
         + (shareToken ? '' : '　<label class="switch" style="display:inline-flex"><input type="checkbox" id="sel"' + (selected ? ' checked' : '') + '> 進 all.html</label>'
           + '　<button class="btn" id="shareBtn" style="padding:4px 12px;font-size:14px">🔗 給本人的連結</button>')
