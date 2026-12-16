@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>📨 分享自禱頁</title>
+<style>
+  :root { --ink: #2c2a22; --muted: #7a7466; --green: #5b8a3c; --line: #06c755; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f3f1ec; color: var(--ink); font-family: -apple-system, "Noto Sans TC", "PingFang TC", sans-serif; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 24px; text-align: center; margin: 8px 0 4px; }
+  .sub { text-align: center; color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+  details { background: #fff; border-radius: 14px; padding: 10px 14px; margin-bottom: 12px; }
+  summary { cursor: pointer; color: var(--muted); }
+  textarea { width: 100%; font-size: 16px; padding: 10px; border-radius: 10px; border: 1px solid #ccc; margin-top: 8px; font-family: inherit; }
+  .card { background: #fff; border-radius: 16px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .name { font-size: 22px; font-weight: bold; }
+  .url { font-size: 12px; color: var(--muted); word-break: break-all; margin: 6px 0 10px; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  .btn { border: none; border-radius: 12px; padding: 12px; font-size: 16px; font-weight: bold; cursor: pointer; text-align: center; text-decoration: none; display: inline-block; }
+  .line { background: var(--line); color: #fff; }
+  .copy { background: #e5dccb; color: var(--ink); }
+  .other { background: #3d4a5c; color: #fff; }
+  .btn.disabled { opacity: .4; pointer-events: none; }
+  .err { color: #b3261e; font-size: 14px; }
+  .status { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #333; color: #fff; padding: 8px 16px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .status.show { opacity: .92; }
+  .small { font-size: 13px; color: var(--muted); margin-top: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<div class="status" id="status"></div>
+<script>
+// 分享自禱頁（2026-12-17）：列出幾個人的 Google 網址自禱頁（dg-network ?view=self&k=代碼），
+// 一鍵分享到 LINE／複製／用手機的分享選單。代碼用 getNoteItemShareToken 取（沒有就建立，不會重設），
+// 所以這裡拿到的連結就是個人頁「🔗 給本人的連結」那一條。只在開過 all.html 的裝置能用（同 person.html）。
+const API_URL = 'https://script.google.com/macros/s/AKfycbxVIblgOu-oH0viw2Poowfda4a_feDaySi0bU5IQzVC_IDbKIm0oOEDhoVaqfmQuBfe/exec';
+const DEFAULT_NAMES = ['王銓興', '陳豪雷', '賴亮宇', '張天維', '郭大衛', '賴秀華'];
+const DEFAULT_TEMPLATE = '🌿{name}的禱告\n這是你專屬的自禱頁，打開就能為自己的事項禱告（可以朗讀、完成、新增）：\n{url}';
+const NAMES_KEY = 'shareSelfHtml_names';
+const TEMPLATE_KEY = 'shareSelfHtml_template';
+const app = document.getElementById('app');
+
+function esc(s) { return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+let statusTimer = null;
+function toast(msg) {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => el.classList.remove('show'), 2000);
+}
+function load(key, def) { try { return localStorage.getItem(key) || def; } catch (e) { return def; } }
+function save(key, v) { try { localStorage.setItem(key, v); } catch (e) {} }
+function parseNames(text) {
+  return String(text).split(/[\n,，、]+/).map(s => s.replace(/\s+/g, ' ').trim()).filter((s, i, a) => s && a.indexOf(s) === i);
+}
+
+async function getToken(name) {
+  const url = API_URL + '?' + new URLSearchParams({ action: 'getNoteItemShareToken', name, _t: Date.now() });
+  let lastErr;
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise(r => setTimeout(r, 1200 * i));
+    try {
+      const data = JSON.parse(await (await fetch(url, { cache: 'no-store' })).text());
+      if (data.error) throw new Error(String(data.error).replace(/^Error:\s*/, ''));
+      return data.k;
+    } catch (e) {
+      lastErr = e;
+      if (/找不到/.test(e.message)) break;
+    }
+  }
+  throw lastErr;
+}
+
+const links = {}; // 姓名 → 網址
+function messageOf(name) {
+  return load(TEMPLATE_KEY, DEFAULT_TEMPLATE).replace(/\{name\}/g, name).replace(/\{url\}/g, links[name] || '');
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e2) {}
+    ta.remove();
+    return ok;
+  }
+}
+
+function render() {
+  const names = parseNames(load(NAMES_KEY, DEFAULT_NAMES.join('\n')));
+  app.innerHTML = '<h1>📨 分享自禱頁</h1>'
+    + '<div class="sub">按「💬 LINE」會打開 LINE 選要傳給誰，訊息裡附他自己的自禱頁（Google 網址）</div>'
+    + '<details><summary>✏️ 名單與訊息內容</summary>'
+    + '<div class="small">名單（一行一位，要跟禱告網絡的姓名一樣）</div>'
+    + '<textarea id="names" rows="6">' + esc(names.join('\n')) + '</textarea>'
+    + '<div class="small">訊息（{name}＝姓名、{url}＝連結）</div>'
+    + '<textarea id="tpl" rows="4">' + esc(load(TEMPLATE_KEY, DEFAULT_TEMPLATE)) + '</textarea>'
+    + '<div class="row" style="margin-top:8px"><button class="btn copy" id="saveSet">💾 儲存</button><button class="btn copy" id="resetSet">↩️ 還原預設</button></div>'
+    + '</details>'
+    + '<div id="cards"></div>'
+    + '<div class="row"><button class="btn other" id="copyAll">📋 全部連結一起複製（貼到群組用）</button></div>';
+  document.getElementById('saveSet').addEventListener('click', () => {
+    save(NAMES_KEY, parseNames(document.getElementById('names').value).join('\n'));
+    save(TEMPLATE_KEY, document.getElementById('tpl').value || DEFAULT_TEMPLATE);
+    toast('已儲存');
+    render();
+  });
+  document.getElementById('resetSet').addEventListener('click', () => {
+    save(NAMES_KEY, DEFAULT_NAMES.join('\n'));
+    save(TEMPLATE_KEY, DEFAULT_TEMPLATE);
+    render();
+  });
+  document.getElementById('copyAll').addEventListener('click', async () => {
+    const ready = names.filter(n => links[n]);
+    if (!ready.length) { toast('連結還在產生中'); return; }
+    const text = ready.map(n => '🌿' + n + '的禱告\n' + links[n]).join('\n\n');
+    toast(await copyText(text) ? '已複製 ' + ready.length + ' 個連結' : '複製失敗');
+  });
+
+  const box = document.getElementById('cards');
+  names.forEach(name => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = '<div class="name">' + esc(name) + '</div><div class="url">產生連結中…</div>'
+      + '<div class="row"><a class="btn line disabled" target="_blank" rel="noopener">💬 LINE</a>'
+      + '<button class="btn copy disabled">📋 複製</button>'
+      + (navigator.share ? '<button class="btn other disabled">📤 其他</button>' : '') + '</div>';
+    box.appendChild(card);
+    const urlEl = card.querySelector('.url');
+    const lineBtn = card.querySelector('.line');
+    const [copyBtn, otherBtn] = card.querySelectorAll('button');
+    const ready = () => {
+      urlEl.textContent = links[name];
+      lineBtn.href = 'https://line.me/R/share?text=' + encodeURIComponent(messageOf(name));
+      [lineBtn, copyBtn, otherBtn].forEach(b => b && b.classList.remove('disabled'));
+    };
+    copyBtn.addEventListener('click', async () => toast(await copyText(messageOf(name)) ? '已複製「' + name + '」的訊息' : '複製失敗'));
+    if (otherBtn) otherBtn.addEventListener('click', () => navigator.share({ text: messageOf(name) }).catch(() => {}));
+    if (links[name]) { ready(); return; }
+    queue = queue.then(() => getToken(name)).then(k => {
+      links[name] = API_URL + '?view=self&k=' + encodeURIComponent(k);
+      ready();
+    }).catch(e => {
+      urlEl.innerHTML = '<span class="err">取不到連結：' + esc(e.message) + '</span>';
+    });
+  });
+}
+let queue = Promise.resolve(); // 一個一個取（後端用同一把鎖）
+
+let isAdmin = false;
+try { isAdmin = localStorage.getItem('personHtml_admin') === '1'; } catch (e) {}
+if (isAdmin) render();
+else app.innerHTML = '<h1>📨 分享自禱頁</h1><div class="sub">這個頁面只在管理者的裝置能用（先在這台裝置打開過 all.html）。</div>';
+</script>
+</body>
+</html>
