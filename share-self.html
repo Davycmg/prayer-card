@@ -76,7 +76,11 @@ async function getToken(name) {
   throw lastErr;
 }
 
-const links = {}; // 姓名 → 網址
+const LINKS_KEY = 'shareSelfHtml_links';
+// 姓名 → 網址；記在這台裝置，下次打開馬上顯示，再到背景確認（有人按過「重設」就換成新的）
+let links = {};
+try { links = JSON.parse(localStorage.getItem(LINKS_KEY) || '{}') || {}; } catch (e) {}
+function saveLinks() { save(LINKS_KEY, JSON.stringify(links)); }
 function messageOf(name) {
   return load(TEMPLATE_KEY, DEFAULT_TEMPLATE).replace(/\{name\}/g, name).replace(/\{url\}/g, links[name] || '');
 }
@@ -119,7 +123,7 @@ function render() {
   });
   document.getElementById('copyAll').addEventListener('click', async () => {
     const ready = names.filter(n => links[n]);
-    if (!ready.length) { toast('連結還在產生中'); return; }
+    if (!ready.length) { toast('連結還在讀取中'); return; }
     const text = ready.map(n => '🌿' + n + '的禱告\n' + links[n]).join('\n\n');
     toast(await copyText(text) ? '已複製 ' + ready.length + ' 個連結' : '複製失敗');
   });
@@ -128,7 +132,7 @@ function render() {
   names.forEach(name => {
     const card = document.createElement('div');
     card.className = 'card';
-    card.innerHTML = '<div class="name">' + esc(name) + '</div><div class="url">產生連結中…</div>'
+    card.innerHTML = '<div class="name">' + esc(name) + '</div><div class="url">讀取連結中…</div>'
       + '<div class="row"><a class="btn line disabled" target="_blank" rel="noopener">💬 LINE</a>'
       + '<button class="btn copy disabled">📋 複製</button>'
       + (navigator.share ? '<button class="btn other disabled">📤 其他</button>' : '') + '</div>';
@@ -143,12 +147,17 @@ function render() {
     };
     copyBtn.addEventListener('click', async () => toast(await copyText(messageOf(name)) ? '已複製「' + name + '」的訊息' : '複製失敗'));
     if (otherBtn) otherBtn.addEventListener('click', () => navigator.share({ text: messageOf(name) }).catch(() => {}));
-    if (links[name]) { ready(); return; }
+    const cached = links[name];
+    if (cached) ready();
     queue = queue.then(() => getToken(name)).then(k => {
-      links[name] = API_URL + '?view=self&k=' + encodeURIComponent(k);
+      const url = API_URL + '?view=self&k=' + encodeURIComponent(k);
+      if (url === cached) return;
+      links[name] = url;
+      saveLinks();
       ready();
+      if (cached) toast('「' + name + '」的連結已更新（之前重設過）');
     }).catch(e => {
-      urlEl.innerHTML = '<span class="err">取不到連結：' + esc(e.message) + '</span>';
+      if (!cached) urlEl.innerHTML = '<span class="err">取不到連結：' + esc(e.message) + '</span>';
     });
   });
 }
