@@ -765,6 +765,15 @@
 
   <div class="toggle-row">
     <label class="switch">
+      <input type="checkbox" id="tcVoiceCmdToggle" checked>
+      <span class="slider"></span>
+    </label>
+    <span>🎤 連禱時聽語音指令</span>
+  </div>
+  <div class="status" id="tcVoiceHeard" style="display:none;"></div>
+
+  <div class="toggle-row">
+    <label class="switch">
       <input type="checkbox" id="tcRandomOrderToggle" checked>
       <span class="slider"></span>
     </label>
@@ -1714,7 +1723,13 @@ function tcShiftCycleAndComplete(direction) {
   if (newIdx < 0) { showStatus(el.tcStatus, '已經是最密集的週期了'); return; }
   if (newIdx >= CYCLE_ORDER.length) { showStatus(el.tcStatus, '已經是最疏鬆的週期了'); return; }
 
-  const newCycle = CYCLE_MAP[CYCLE_ORDER[newIdx]];
+  tcSetCycleAndComplete(CYCLE_MAP[CYCLE_ORDER[newIdx]]);
+}
+
+// 把目前這項週期改成 newCycle 然後完成（「禱告更多／更少」與語音週期指令共用）
+function tcSetCycleAndComplete(newCycle) {
+  if (tcItemsCache.length === 0) return;
+  const item = tcItemsCache[tcCachePos];
   const row = item.row;
 
   tcStopSpeakingIfNeeded();
@@ -2171,6 +2186,7 @@ async function tcRunAutoPray() {
     }
   } finally {
     tcReleaseWakeLock();
+    if (!tcAutoPrayActive) tcStopVoiceCommands();
   }
 }
 
@@ -2206,11 +2222,13 @@ el.tcSpeakBtn.addEventListener('click', () => {
     if (window.speechSynthesis) window.speechSynthesis.cancel();
     el.tcSpeakBtn.textContent = '🔊 開始連禱';
     tcReleaseWakeLock();
+    tcStopVoiceCommands();
     return;
   }
   tcAutoPrayActive = true;
   tcAutoPrayInterrupted = false;
   tcRequestWakeLock();
+  tcStartVoiceCommands();
   tcRunAutoPray();
 });
 
@@ -2225,8 +2243,162 @@ function tcStopAutoPrayCompletely() {
     tcAutoPrayActive = false;
     el.tcSpeakBtn.textContent = '🔊 開始連禱';
     tcReleaseWakeLock();
+    tcStopVoiceCommands();
   }
 }
+
+// ===== 連禱時的語音指令（跟 all.html 同一套做法）=====
+// 連禱進行中用麥克風聽：「完成」「下一項」「上一項」「更多」「更少」「停止」，
+// 以及週期兩字指令（每天、每週、每月…）＝把週期改成那個並完成。
+// 用瀏覽器 SpeechRecognition（Android Chrome）；辨識自己會結束，連禱還在就重開。
+const TC_VOICE_KEY = 'queryHtml_voiceCmd';
+const TC_VOICE_COOLDOWN_MS = 2500;
+const TC_VOICE_COMMANDS = [
+  { name: '更多', re: /更多|多禱告|多祷告/, run: () => tcShiftCycleAndComplete(-1) },
+  { name: '更少', re: /更少|少禱告|少祷告/, run: () => tcShiftCycleAndComplete(1) },
+  { name: '停止', re: /停止|暫停|暂停/, run: () => el.tcSpeakBtn.click() },
+  { name: '上一項', re: /上一[項项個个則则條条]|^上一$/, run: () => el.tcPrevBtn.click() },
+  { name: '下一項', re: /下一[項项個个則则條条]|^下一$/, run: () => el.tcNextBtn.click() },
+  { name: '完成', re: /完成/, run: () => el.tcCompleteBtn.click() },
+  { name: '兩天', re: /[兩两二2]天/, cycle: '2' },
+  { name: '三天', re: /[三3]天/, cycle: '3' },
+  { name: '四天', re: /[四4]天/, cycle: '4' },
+  { name: '五天', re: /[五5]天/, cycle: '5' },
+  { name: '每天', re: /每[天日]/, cycle: 'D' },
+  { name: '每週', re: /每[週周]|每[個个]?禮拜/, cycle: 'W' },
+  { name: '兩週', re: /[兩两二2][週周]|[兩两二2]個?禮拜/, cycle: 'DW' },
+  { name: '每月', re: /每[個个]?月/, cycle: 'M' },
+  { name: '兩月', re: /[兩两二2][個个]?月/, cycle: '2M' },
+  { name: '每季', re: /每季|一季/, cycle: 'S' },
+  { name: '半年', re: /半年/, cycle: 'HY' },
+  { name: '每年', re: /每年|一年/, cycle: 'Y' },
+  { name: '三年', re: /[三3]年/, cycle: '3Y' },
+  { name: '十年', re: /十年|10年/, cycle: '10Y' },
+];
+const tcVoiceToggle = document.getElementById('tcVoiceCmdToggle');
+const tcVoiceHeard = document.getElementById('tcVoiceHeard');
+const TcSpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let tcVoiceRec = null, tcVoiceRunning = false, tcVoiceLastCmdAt = 0, tcVoiceSession = 0;
+let tcVoiceLastEventAt = 0, tcVoiceLastStartAt = 0, tcVoiceWatchdog = null, tcVoiceRetryTimer = null;
+const tcVoiceHandled = new Set();
+const TC_VOICE_MIN_RESTART_MS = 2000, TC_VOICE_STALE_MS = 20000;
+try { tcVoiceToggle.checked = localStorage.getItem(TC_VOICE_KEY) !== '0'; } catch (e) {}
+tcVoiceToggle.addEventListener('change', () => {
+  try { localStorage.setItem(TC_VOICE_KEY, tcVoiceToggle.checked ? '1' : '0'); } catch (e) {}
+  if (!tcVoiceToggle.checked) tcStopVoiceCommands();
+  else if (tcAutoPrayActive) tcStartVoiceCommands();
+});
+function tcVoiceWanted() { return tcAutoPrayActive && tcVoiceToggle.checked; }
+function tcShowHeard(msg) {
+  tcVoiceHeard.textContent = msg;
+  tcVoiceHeard.style.display = msg ? 'block' : 'none';
+}
+function tcVoiceSetCycle(code) {
+  if (tcItemsCache.length === 0) return;
+  const newCycle = CYCLE_MAP[code];
+  // 朗讀會唸出目前週期，同一個週期不處理，避免喇叭外放被自己的聲音觸發
+  if (tcItemsCache[tcCachePos].cycle === newCycle) { showStatus(el.tcStatus, '已經是「' + newCycle + '」了，要完成請說「完成」'); return; }
+  tcSetCycleAndComplete(newCycle);
+}
+function tcHandleVoice(text) {
+  const t = text.replace(/[\s。，、,.!！?？]+/g, '');
+  const cmd = TC_VOICE_COMMANDS.find(c => c.re.test(t));
+  if (!cmd) return false;
+  if (!tcAutoPrayActive) return true;
+  const now = Date.now();
+  if (now - tcVoiceLastCmdAt < TC_VOICE_COOLDOWN_MS) return true;
+  tcVoiceLastCmdAt = now;
+  tcShowHeard('🎤 聽到：「' + cmd.name + '」');
+  if (cmd.cycle) tcVoiceSetCycle(cmd.cycle); else cmd.run();
+  return true;
+}
+function tcEnsureVoiceRec() {
+  if (tcVoiceRec) return;
+  tcVoiceRec = new TcSpeechRec();
+  tcVoiceRec.lang = 'zh-TW';
+  tcVoiceRec.continuous = true;
+  tcVoiceRec.interimResults = true;
+  tcVoiceRec.onstart = tcVoiceRec.onaudiostart = tcVoiceRec.onspeechstart = tcVoiceRec.onsoundstart = () => {
+    tcVoiceLastEventAt = Date.now();
+    if (!/聽到/.test(tcVoiceHeard.textContent)) tcShowHeard('🎤 聆聽指令中…');
+  };
+  tcVoiceRec.onresult = (e) => {
+    tcVoiceLastEventAt = Date.now();
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const key = i + ':' + tcVoiceSession;
+      if (tcVoiceHandled.has(key)) continue;
+      if (tcHandleVoice(e.results[i][0].transcript)) tcVoiceHandled.add(key);
+    }
+  };
+  tcVoiceRec.onerror = (e) => {
+    tcVoiceLastEventAt = Date.now();
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      let p = Promise.resolve(false);
+      try {
+        if (navigator.permissions && navigator.permissions.query) {
+          p = navigator.permissions.query({ name: 'microphone' }).then(st => st.state === 'denied').catch(() => false);
+        }
+      } catch (err) {}
+      p.then(denied => {
+        if (denied) {
+          tcVoiceToggle.checked = false;
+          try { localStorage.setItem(TC_VOICE_KEY, '0'); } catch (err) {}
+          tcStopVoiceCommands();
+          showStatus(el.tcStatus, '麥克風權限被拒絕，語音指令已關閉（到瀏覽器網站設定允許麥克風再打開）');
+        }
+      });
+    }
+  };
+  tcVoiceRec.onend = () => {
+    tcVoiceRunning = false;
+    if (tcVoiceWanted()) { tcShowHeard('🎤 重新聆聽中…'); tcScheduleVoiceRestart(400); }
+    else tcShowHeard('');
+  };
+}
+function tcScheduleVoiceRestart(delay) {
+  clearTimeout(tcVoiceRetryTimer);
+  tcVoiceRetryTimer = setTimeout(() => { if (tcVoiceWanted()) tcStartVoiceCommands(); }, delay);
+}
+function tcStartVoiceCommands() {
+  if (!tcVoiceToggle.checked) return;
+  if (!TcSpeechRec) { showStatus(el.tcStatus, '這個瀏覽器不支援語音辨識（請用 Android 的 Chrome）'); return; }
+  tcEnsureVoiceRec();
+  if (!tcVoiceWatchdog) tcVoiceWatchdog = setInterval(tcVoiceWatchdogTick, 3000);
+  if (tcVoiceRunning) return;
+  if (document.visibilityState === 'hidden') return;
+  const since = Date.now() - tcVoiceLastStartAt;
+  if (since < TC_VOICE_MIN_RESTART_MS) { tcScheduleVoiceRestart(TC_VOICE_MIN_RESTART_MS - since); return; }
+  tcVoiceLastStartAt = Date.now();
+  try {
+    tcVoiceSession++;
+    tcVoiceRec.start();
+    tcVoiceRunning = true;
+    tcVoiceLastEventAt = Date.now();
+    if (!tcVoiceHeard.textContent) tcShowHeard('🎤 聆聽指令中…');
+  } catch (err) {
+    try { tcVoiceRec.abort(); } catch (e2) {}
+    tcVoiceRunning = false;
+    tcScheduleVoiceRestart(1000);
+  }
+}
+function tcVoiceWatchdogTick() {
+  if (!tcVoiceWanted()) { clearInterval(tcVoiceWatchdog); tcVoiceWatchdog = null; return; }
+  if (!tcVoiceRunning) { tcStartVoiceCommands(); return; }
+  if (Date.now() - tcVoiceLastEventAt > TC_VOICE_STALE_MS) {
+    try { tcVoiceRec.abort(); } catch (err) {}
+    tcVoiceRunning = false;
+    tcScheduleVoiceRestart(500);
+  }
+}
+function tcStopVoiceCommands() {
+  clearTimeout(tcVoiceRetryTimer);
+  if (tcVoiceWatchdog) { clearInterval(tcVoiceWatchdog); tcVoiceWatchdog = null; }
+  if (tcVoiceRec && tcVoiceRunning) { try { tcVoiceRec.stop(); } catch (err) {} }
+  tcShowHeard('');
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && tcVoiceWanted()) tcScheduleVoiceRestart(300);
+});
 
 async function init() {
   populateSelect(el.editCycleSelect, CYCLE_MAP, '選擇週期');
