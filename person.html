@@ -252,7 +252,10 @@ function bindDoubleTap(btn, armText, fn) {
 
 // ===== 個人頁 =====
 let items = [];      // 這個人全部事項（含沒到期）
-let dueItems = [];   // 今天要禱告的（翻頁用）
+let dueItems = [];   // 今天到期的全部（已洗牌）
+let batch = [];      // 🙏 多方禱告：這一輪抽出的（最多 BATCH_SIZE 項），完成完再問要不要再抽
+const BATCH_SIZE = 3;
+function drawBatch() { batch = dueItems.slice(0, BATCH_SIZE); pos = 0; }
 let pos = 0;
 let tab = 'today';
 let selected = false;
@@ -288,7 +291,7 @@ async function loadPerson() {
     }
     dueItems = items.filter(it => it.due);
     for (let i = dueItems.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [dueItems[i], dueItems[j]] = [dueItems[j], dueItems[i]]; }
-    pos = 0;
+    drawBatch();
     renderPerson();
     if (!groupName) loadPrayPeople();
   } catch (e) {
@@ -328,7 +331,7 @@ function renderTabs() {
   const box = app.querySelector('.tabs');
   if (!box) return;
   if (tab === 'people' && !people.length) tab = 'today';
-  box.innerHTML = '<button data-tab="today">🙏 今天</button><button data-tab="all">📋 全部事項</button>'
+  box.innerHTML = '<button data-tab="today">🙏 多方禱告</button><button data-tab="all">📋 全部事項</button>'
     + (people.length ? '<button data-tab="people">👥 為人禱告' + (duePeople.length ? '（' + duePeople.length + '）' : '') + '</button>' : '');
   box.querySelectorAll('button').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tab);
@@ -444,15 +447,22 @@ function cycleSelectHtml(value) {
 
 function renderCard() {
   const body = document.getElementById('body');
-  if (!dueItems.length) {
-    body.innerHTML = '<div class="card"><div class="empty">今天的事項都禱告完了 🙌</div></div>' + addBoxHtml();
+  if (!batch.length) {
+    const left = dueItems.length;
+    body.innerHTML = '<div class="card"><div class="empty">' + (left
+      ? '這幾項都禱告完了 🙌<br>今天還有 ' + left + ' 項到期，要再抽 ' + Math.min(BATCH_SIZE, left) + ' 項嗎？'
+        + '<div class="row" style="margin-top:12px"><button class="big complete" id="drawMore">🎲 再抽 ' + Math.min(BATCH_SIZE, left) + ' 項</button></div>'
+      : '今天的事項都禱告完了 🙌') + '</div></div>' + addBoxHtml();
+    const dm = document.getElementById('drawMore');
+    if (dm) dm.addEventListener('click', () => { drawBatch(); renderCard(); });
     bindAdd();
     return;
   }
-  pos = ((pos % dueItems.length) + dueItems.length) % dueItems.length;
-  const it = dueItems[pos];
+  pos = ((pos % batch.length) + batch.length) % batch.length;
+  const it = batch[pos];
   body.innerHTML = '<div class="card">'
-    + '<span class="badge">第 ' + (pos + 1) + ' 項 / 共 ' + dueItems.length + ' 項</span>'
+    + '<span class="badge">第 ' + (pos + 1) + ' 項 / 這次 ' + batch.length + ' 項</span>'
+    + (dueItems.length > batch.length ? ' <span style="color:var(--muted);font-size:14px">（今天還有 ' + (dueItems.length - batch.length) + ' 項）</span>' : '')
     + (groupName ? ' <a class="badge" style="background:#3d4a5c;text-decoration:none" href="?name=' + encodeURIComponent(it.name) + '">' + esc(it.name) + '</a>' : '')
     + '<textarea id="text" rows="3">' + esc(it.text) + '</textarea>'
     + '<label class="small">週期</label>' + cycleSelectHtml(it.cycle)
@@ -513,6 +523,7 @@ function bindAdd() {
         const it = { name: who, text, cycle: same ? same.personCycle : '', personCycle: same ? same.personCycle : '', ownCycle: false, due: true, lastDate: '' };
         items.push(it);
         dueItems.push(it);
+        batch.push(it);
         showStatus('已新增');
         renderPerson();
       })
@@ -552,6 +563,7 @@ function changeCycle(it, value) {
 function removeLocal(it) {
   items = items.filter(x => x !== it);
   dueItems = dueItems.filter(x => x !== it);
+  batch = batch.filter(x => x !== it);
 }
 
 function complete(it) {
@@ -562,7 +574,7 @@ function complete(it) {
   renderPerson();
   return write({ action: 'completeNoteItem', name: it.name, text: it.text })
     .then(d => { it.nextDate = d.newDate || ''; it.lastDate = '今天'; showStatus('已完成，下次 ' + (d.newDate || '')); if (tab === 'all') renderList(); })
-    .catch(e => { removeLocal(it); it.due = true; items.push(it); dueItems.push(it); showStatus('完成失敗：' + e.message, true); renderPerson(); });
+    .catch(e => { removeLocal(it); it.due = true; items.push(it); dueItems.push(it); batch.push(it); showStatus('完成失敗：' + e.message, true); renderPerson(); });
 }
 
 // 刪除：點兩下（2.5 秒內）才刪，備註裡那一行一起拿掉
@@ -583,7 +595,7 @@ function bindDelete(btn, it) {
     renderPerson();
     write({ action: 'deleteNoteItem', name: it.name, text: it.text })
       .then(() => showStatus('已刪除'))
-      .catch(e => { items.push(it); if (it.due) dueItems.push(it); showStatus('刪除失敗：' + e.message, true); renderPerson(); });
+      .catch(e => { items.push(it); if (it.due) { dueItems.push(it); batch.push(it); } showStatus('刪除失敗：' + e.message, true); renderPerson(); });
   });
 }
 
@@ -689,9 +701,9 @@ function speakContentOf(it) {
 }
 
 async function startSpeak() {
-  // 今天的事項／👥 為人禱告 共用：list() 拿目前分頁的清單，idx 是那個分頁的位置
+  // 🙏 多方禱告（這一輪抽出的）／👥 為人禱告 共用：list() 拿目前分頁的清單，idx 是那個分頁的位置
   const isPeople = tab === 'people';
-  const list = () => isPeople ? duePeople : dueItems;
+  const list = () => isPeople ? duePeople : batch;
   const getPos = () => isPeople ? ppos : pos;
   const rerender = () => { if (tab === (isPeople ? 'people' : 'today')) (isPeople ? renderPeopleTab : renderCard)(); };
   if (!list().length) return;
