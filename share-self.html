@@ -149,17 +149,33 @@ function render() {
     if (otherBtn) otherBtn.addEventListener('click', () => navigator.share({ text: messageOf(name) }).catch(() => {}));
     const cached = links[name];
     if (cached) ready();
-    queue = queue.then(() => getToken(name)).then(k => {
+    cardApply[name] = (k, err) => {
+      if (err) { if (!cached) urlEl.innerHTML = '<span class="err">取不到連結：' + esc(err) + '</span>'; return; }
       const url = API_URL + '?view=self&k=' + encodeURIComponent(k);
       if (url === cached) return;
       links[name] = url;
       saveLinks();
       ready();
       if (cached) toast('「' + name + '」的連結已更新（之前重設過）');
-    }).catch(e => {
-      if (!cached) urlEl.innerHTML = '<span class="err">取不到連結：' + esc(e.message) + '</span>';
-    });
+    };
   });
+  fetchAllTokens(names);
+}
+const cardApply = {};
+// 一次請求取全部（後端 getNoteItemShareTokensBatch）；後端還沒更新時退回一個一個取
+async function fetchAllTokens(names) {
+  try {
+    const url = API_URL + '?' + new URLSearchParams({ action: 'getNoteItemShareTokensBatch', names: names.join('\n'), _t: Date.now() });
+    let data;
+    for (let i = 0; i < 3; i++) {
+      if (i) await new Promise(r => setTimeout(r, 1200 * i));
+      try { data = JSON.parse(await (await fetch(url, { cache: 'no-store' })).text()); if (data && data.tokens) break; } catch (e) { data = null; }
+    }
+    if (!data || !data.tokens) throw new Error('batch unavailable');
+    names.forEach(n => cardApply[n](data.tokens[n], data.tokens[n] ? '' : ((data.errors || {})[n] || '取不到')));
+  } catch (e) {
+    names.forEach(n => { queue = queue.then(() => getToken(n)).then(k => cardApply[n](k), er => cardApply[n](null, er.message)); });
+  }
 }
 let queue = Promise.resolve(); // 一個一個取（後端用同一把鎖）
 

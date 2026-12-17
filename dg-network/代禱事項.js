@@ -495,6 +495,24 @@ function getNoteItemShareToken_(name, reset) {
     return { success: true, name: name, k: m[name], reset: isReset };
   });
 }
+// 一次取多人的代碼（names 用換行分開；沒有就建立）：只讀一次試算表、一次鎖，比逐人呼叫快很多
+function getNoteItemShareTokensBatch_(names) {
+  const list = String(names || '').split('\n').map(noteItemNorm_).filter((n, i, a) => n && a.indexOf(n) === i).slice(0, 50);
+  return withGroupLock_(() => {
+    const persons = readNotePersons_().persons;
+    const m = getNoteItemShareTokens_();
+    const tokens = {};
+    const errors = {};
+    let changed = false;
+    list.forEach(n => {
+      if (!persons[n]) { errors[n] = '找不到「' + n.slice(0, 30) + '」'; return; }
+      if (!m[n]) { m[n] = newNoteItemToken_(); changed = true; }
+      tokens[n] = m[n];
+    });
+    if (changed) saveNoteItemShareTokens_(m);
+    return { success: true, tokens: tokens, errors: errors };
+  });
+}
 function nameFromNoteItemToken_(k) {
   k = String(k || '').trim();
   const m = getNoteItemShareTokens_();
@@ -525,6 +543,7 @@ function handleNoteItemApi_(e, action) {
     if (action === 'completeNoteItem') return completeNoteItem_(p.name, p.text, SELF_PRAY_DEFAULT_CYCLE_);
   }
   switch (action) {
+    case 'getNoteItemShareTokensBatch': return getNoteItemShareTokensBatch_(p.names);
     case 'getNoteItemShareToken': return getNoteItemShareToken_(p.name, p.reset);
     case 'getNoteItems': return getNoteItems_(p.scope, p.name, p.all, p.group);
     case 'getNoteItemGroups': return { groups: getNoteItemGroups_() };
