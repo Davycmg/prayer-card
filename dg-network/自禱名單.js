@@ -6,6 +6,7 @@
 //
 // 每位成員自己的週期與日期存在「自禱名單」分頁（第一次用自動建立），一列＝禱告者 × 成員：
 //   A 禱告者（網絡姓名）  B 成員（lunch-list 上的名字，例如「吉昇-資訊室」）  C 週期（空白＝預設）  D 本次  E 下次
+//   F 來源（「手動」＝在自禱頁自己新增的人，不在午餐會名單裡，2026-12-18）
 // 還沒有紀錄的成員今天就出現；第一次完成／改週期才建這一列。lunch-list 上移走的人紀錄留著但不顯示。
 
 const LUNCH_LIST_API_URL_ = 'https://script.google.com/macros/s/AKfycbyHbArS5WkaOLThay9qqJwJkOJpesp9cIUbmP2ScQFjO6ATl3zoiSkDlY2xdqn1gJTOtA/exec';
@@ -19,8 +20,10 @@ function getPrayPeopleSheet_() {
   let sheet = ss.getSheetByName(PRAY_PEOPLE_SHEET_NAME);
   if (!sheet) {
     sheet = ss.insertSheet(PRAY_PEOPLE_SHEET_NAME);
-    sheet.getRange(1, 1, 1, 5).setValues([['禱告者', '成員', '週期（空白＝' + PRAY_PEOPLE_DEFAULT_CYCLE_ + '）', '本次代禱', '下次代禱']]);
+    sheet.getRange(1, 1, 1, 6).setValues([['禱告者', '成員', '週期（空白＝' + PRAY_PEOPLE_DEFAULT_CYCLE_ + '）', '本次代禱', '下次代禱', '來源']]);
     sheet.setFrozenRows(1);
+  } else if (!sheet.getRange(1, 6).getValue()) {
+    sheet.getRange(1, 6).setValue('來源');
   }
   return sheet;
 }
@@ -93,13 +96,14 @@ function readPrayPeopleRows_(sheet) {
   const map = {};
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return map;
-  sheet.getRange(2, 1, lastRow - 1, 5).getValues().forEach((v, i) => {
+  const width = Math.max(5, Math.min(6, sheet.getLastColumn()));
+  sheet.getRange(2, 1, lastRow - 1, width).getValues().forEach((v, i) => {
     const owner = noteItemNorm_(v[0]);
     const label = noteItemNorm_(v[1]);
     if (!owner || !label) return;
     const key = prayPeopleKey_(owner, label);
     if (map[key]) return;
-    map[key] = { r: i + 2, cycle: noteItemNorm_(v[2]), thisVal: v[3], nextVal: v[4] };
+    map[key] = { r: i + 2, owner: owner, label: label, cycle: noteItemNorm_(v[2]), thisVal: v[3], nextVal: v[4], manual: noteItemNorm_(v[5]) === '手動' };
   });
   return map;
 }
@@ -107,9 +111,16 @@ function readPrayPeopleRows_(sheet) {
 function getPrayPeople_(owner) {
   owner = noteItemNorm_(owner);
   const group = lunchGroupOf_(owner);
-  if (!group) return { leader: '', people: [] };
   const rows = readPrayPeopleRows_(getPrayPeopleSheet_());
-  const people = group.members.map(label => {
+  const labels = group ? group.members.slice() : [];
+  const manualSet = {};
+  Object.keys(rows).forEach(k => {
+    const s = rows[k];
+    if (s.owner !== owner || !s.manual) return;
+    manualSet[s.label] = true;
+    if (labels.indexOf(s.label) === -1) labels.push(s.label);
+  });
+  const people = labels.map(label => {
     const s = rows[prayPeopleKey_(owner, label)] || {};
     const short = lunchShortName_(label);
     return {
@@ -120,15 +131,19 @@ function getPrayPeople_(owner) {
       ownCycle: !!s.cycle,
       due: isDueToday_(s.nextVal),
       nextDate: formatNoteItemDate_(s.nextVal),
-      lastDate: formatNoteItemDate_(s.thisVal)
+      lastDate: formatNoteItemDate_(s.thisVal),
+      manual: !!manualSet[label] && !(group && group.members.indexOf(label) !== -1)
     };
   });
-  return { leader: group.leader, people: people, defaultCycle: PRAY_PEOPLE_DEFAULT_CYCLE_ };
+  return { leader: group ? group.leader : '', people: people, defaultCycle: PRAY_PEOPLE_DEFAULT_CYCLE_ };
 }
 
 function requirePrayPerson_(owner, label) {
   owner = noteItemNorm_(owner);
   label = noteItemNorm_(label);
+  if (!owner || !label) throw new Error('姓名和成員都要有');
+  const s = readPrayPeopleRows_(getPrayPeopleSheet_())[prayPeopleKey_(owner, label)];
+  if (s && s.manual) return { owner: owner, label: label };
   const group = lunchGroupOf_(owner);
   if (!group || group.members.indexOf(label) === -1) throw new Error('名單裡已經沒有「' + label.slice(0, 30) + '」');
   return { owner: owner, label: label };
@@ -174,5 +189,37 @@ function setPrayPersonCycle_(owner, label, value) {
     const s = ensurePrayPeopleRow_(sheet, t.owner, t.label);
     sheet.getRange(s.r, 3).setValue(cycle);
     return { success: true, cycle: cycle, oldValue: s.cycle };
+  });
+}
+
+// ===== 自己新增的人（2026-12-18）：不在午餐會名單裡，存在「自禱名單」F 欄＝手動 =====
+function addPrayPerson_(owner, label) {
+  owner = noteItemNorm_(owner);
+  label = noteItemNorm_(label);
+  if (!owner) throw new Error('找不到禱告者');
+  if (!label) throw new Error('請輸入名字');
+  if (label.length > 40) throw new Error('名字太長了（最多 40 字）');
+  const list = getPrayPeople_(owner).people;
+  if (list.some(x => x.label === label)) throw new Error('「' + label + '」已經在名單裡了');
+  return withGroupLock_(() => {
+    const sheet = getPrayPeopleSheet_();
+    const s = readPrayPeopleRows_(sheet)[prayPeopleKey_(owner, label)];
+    if (s) sheet.getRange(s.r, 6).setValue('手動');
+    else sheet.appendRow([owner, label, '', '', '', '手動']);
+    return { success: true };
+  });
+}
+
+// 只能移除自己新增的人（午餐會名單的人要在午餐會名單那邊調整）
+function removePrayPerson_(owner, label) {
+  owner = noteItemNorm_(owner);
+  label = noteItemNorm_(label);
+  return withGroupLock_(() => {
+    const sheet = getPrayPeopleSheet_();
+    const s = readPrayPeopleRows_(sheet)[prayPeopleKey_(owner, label)];
+    if (!s || !s.manual) throw new Error('只能移除自己新增的人');
+    sheet.deleteRow(s.r);
+    removePublicPrayersOf_(owner, '人', label);
+    return { success: true };
   });
 }

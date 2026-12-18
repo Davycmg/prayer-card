@@ -1,0 +1,208 @@
+// ========== 自禱頁「📢 公禱」（2026-12-18） ==========
+// 每個人的「🙏 多方禱告」事項卡片、「👥 為人禱告」卡片都可以勾「📢 公禱」，
+// 勾了就出現在每個人的自禱頁／個人頁「📢 公禱」分頁（自己的也算），大家一起禱告。
+//
+// 「公禱」分頁：一列＝一張公禱卡片
+//   A 代碼（隨機）  B 提出者（網絡姓名）  C 類型（事項／人）  D 內容（事項文字，或為人禱告的成員名字）  E 加入時間
+// 「公禱紀錄」分頁：每個人對每張公禱卡片自己的週期與日期（各自完成、各自算）
+//   A 禱告者  B 公禱代碼  C 週期（空白＝每天）  D 本次  E 下次
+// 事項改文字／刪除、移除自己新增的人、改姓名時，公禱跟著改（代禱事項.js／自禱名單.js 呼叫這裡）。
+
+const PUBLIC_PRAYER_SHEET_NAME = '公禱';
+const PUBLIC_PRAYER_LOG_SHEET_NAME = '公禱紀錄';
+const PUBLIC_PRAYER_DEFAULT_CYCLE_ = '每天';
+const PUBLIC_PRAYER_KINDS_ = ['事項', '人'];
+
+function getPublicPrayerSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(PUBLIC_PRAYER_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(PUBLIC_PRAYER_SHEET_NAME);
+    sheet.getRange(1, 1, 1, 5).setValues([['代碼', '提出者', '類型', '內容', '加入時間']]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getPublicPrayerLogSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(PUBLIC_PRAYER_LOG_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(PUBLIC_PRAYER_LOG_SHEET_NAME);
+    sheet.getRange(1, 1, 1, 5).setValues([['禱告者', '公禱代碼', '週期（空白＝' + PUBLIC_PRAYER_DEFAULT_CYCLE_ + '）', '本次代禱', '下次代禱']]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function readPublicPrayers_(sheet) {
+  const out = [];
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return out;
+  sheet.getRange(2, 1, lastRow - 1, 5).getValues().forEach((v, i) => {
+    const id = noteItemNorm_(v[0]);
+    const owner = noteItemNorm_(v[1]);
+    const kind = noteItemNorm_(v[2]);
+    const text = noteItemNorm_(v[3]);
+    if (!id || !owner || !text || PUBLIC_PRAYER_KINDS_.indexOf(kind) === -1) return;
+    out.push({ r: i + 2, id: id, owner: owner, kind: kind, text: text, addedAt: v[4] });
+  });
+  return out;
+}
+
+function normPublicKind_(kind) {
+  kind = noteItemNorm_(kind);
+  if (kind === 'item') kind = '事項';
+  if (kind === 'person') kind = '人';
+  if (PUBLIC_PRAYER_KINDS_.indexOf(kind) === -1) throw new Error('不認得的公禱類型');
+  return kind;
+}
+
+// 這張卡片還在不在（事項還在備註裡、人還在名單裡）；讀不到名單時當作還在
+function publicPrayerAlive_(entry, ctx) {
+  if (entry.kind === '事項') {
+    if (!ctx.persons) ctx.persons = readNotePersons_().persons;
+    const p = ctx.persons[entry.owner];
+    return !!p && p.lines.indexOf(entry.text) !== -1;
+  }
+  if (!ctx.people) ctx.people = {};
+  if (!ctx.people[entry.owner]) {
+    try {
+      ctx.people[entry.owner] = getPrayPeople_(entry.owner).people.map(x => x.label);
+    } catch (err) {
+      ctx.people[entry.owner] = null;
+    }
+  }
+  const list = ctx.people[entry.owner];
+  return !list || list.indexOf(entry.text) !== -1;
+}
+
+// 全部公禱卡片＋這位禱告者自己的週期／日期
+function getPublicPrayers_(viewer) {
+  viewer = noteItemNorm_(viewer);
+  const entries = readPublicPrayers_(getPublicPrayerSheet_());
+  const logs = viewer ? readPrayPeopleRows_(getPublicPrayerLogSheet_()) : {};
+  const ctx = {};
+  const items = [];
+  entries.forEach(en => {
+    if (!publicPrayerAlive_(en, ctx)) return;
+    const s = logs[prayPeopleKey_(viewer, en.id)] || {};
+    let name = en.text;
+    let note = '';
+    if (en.kind === '人') {
+      const short = lunchShortName_(en.text);
+      name = short || en.text;
+      note = noteItemNorm_(en.text.slice(en.text.indexOf(short) + short.length).replace(/^\s*[-－]\s*/, ''));
+    }
+    items.push({
+      id: en.id, owner: en.owner, kind: en.kind, text: en.text, name: name, note: note,
+      cycle: s.cycle || PUBLIC_PRAYER_DEFAULT_CYCLE_,
+      ownCycle: !!s.cycle,
+      due: isDueToday_(s.nextVal),
+      nextDate: formatNoteItemDate_(s.nextVal),
+      lastDate: formatNoteItemDate_(s.thisVal)
+    });
+  });
+  return { items: items, defaultCycle: PUBLIC_PRAYER_DEFAULT_CYCLE_ };
+}
+
+// 勾／取消「📢 公禱」：只有提出者自己（或管理者用 ?name=）能設
+function setPublicPrayer_(owner, kind, text, on) {
+  owner = noteItemNorm_(owner);
+  kind = normPublicKind_(kind);
+  text = noteItemNorm_(text);
+  const turnOn = on === true || on === '1' || on === 'true';
+  if (!owner || !text) throw new Error('姓名和內容都要有');
+  if (turnOn) {
+    if (kind === '事項') requireNoteItem_(owner, text);
+    else requirePrayPerson_(owner, text);
+  }
+  return withGroupLock_(() => {
+    const sheet = getPublicPrayerSheet_();
+    const hits = readPublicPrayers_(sheet).filter(en => en.owner === owner && en.kind === kind && en.text === text);
+    if (turnOn) {
+      if (hits.length) return { success: true, id: hits[0].id };
+      const id = Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+      sheet.appendRow([id, owner, kind, text, new Date()]);
+      return { success: true, id: id };
+    }
+    hits.sort((a, b) => b.r - a.r).forEach(en => sheet.deleteRow(en.r));
+    return { success: true };
+  });
+}
+
+function requirePublicPrayer_(id) {
+  id = noteItemNorm_(id);
+  const en = readPublicPrayers_(getPublicPrayerSheet_()).filter(x => x.id === id)[0];
+  if (!en) throw new Error('這張公禱已經取消了，請重新整理');
+  return en;
+}
+
+function completePublicPrayer_(viewer, id) {
+  viewer = noteItemNorm_(viewer);
+  if (!viewer) throw new Error('找不到禱告者');
+  const en = requirePublicPrayer_(id);
+  return withGroupLock_(() => {
+    const sheet = getPublicPrayerLogSheet_();
+    const s = ensurePrayPeopleRow_(sheet, viewer, en.id);
+    const cycle = s.cycle || PUBLIC_PRAYER_DEFAULT_CYCLE_;
+    const now = new Date();
+    let base = s.nextVal;
+    if (!(base instanceof Date) || isNaN(base.getTime())) base = now;
+    let next = computeNextDate_(base, cycle);
+    let guard = 0;
+    while (next <= now && guard < 500) {
+      next = computeNextDate_(next, cycle);
+      guard++;
+    }
+    sheet.getRange(s.r, 4).setValue(now).setNumberFormat('yyyy/MM/dd HH:mm:ss');
+    sheet.getRange(s.r, 5).setValue(next).setNumberFormat('yyyy/MM/dd HH:mm:ss');
+    recordPrayerCompleted_();
+    return { success: true, newDate: formatNoteItemDate_(next) };
+  });
+}
+
+function setPublicPrayerCycle_(viewer, id, value) {
+  viewer = noteItemNorm_(viewer);
+  if (!viewer) throw new Error('找不到禱告者');
+  const en = requirePublicPrayer_(id);
+  const key = (value || '').toString().trim().toUpperCase();
+  const cycle = CYCLE_MAP[key] || noteItemNorm_(value);
+  if (!cycle) throw new Error('週期不能空白');
+  return withGroupLock_(() => {
+    const sheet = getPublicPrayerLogSheet_();
+    const s = ensurePrayPeopleRow_(sheet, viewer, en.id);
+    sheet.getRange(s.r, 3).setValue(cycle);
+    return { success: true, cycle: cycle, oldValue: s.cycle };
+  });
+}
+
+// ===== 給其他功能呼叫（已經在 withGroupLock_ 裡，這裡不再鎖） =====
+function removePublicPrayersOf_(owner, kind, text) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PUBLIC_PRAYER_SHEET_NAME);
+  if (!sheet) return;
+  owner = noteItemNorm_(owner);
+  text = noteItemNorm_(text);
+  readPublicPrayers_(sheet).filter(en => en.owner === owner && en.kind === kind && en.text === text)
+    .sort((a, b) => b.r - a.r).forEach(en => sheet.deleteRow(en.r));
+}
+
+function renamePublicPrayerText_(owner, kind, oldText, newText) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PUBLIC_PRAYER_SHEET_NAME);
+  if (!sheet) return;
+  owner = noteItemNorm_(owner);
+  oldText = noteItemNorm_(oldText);
+  readPublicPrayers_(sheet).filter(en => en.owner === owner && en.kind === kind && en.text === oldText)
+    .forEach(en => sheet.getRange(en.r, 4).setValue(noteItemNorm_(newText)));
+}
+
+function renamePublicPrayerOwner_(oldName, newName) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  [[PUBLIC_PRAYER_SHEET_NAME, 2], [PUBLIC_PRAYER_LOG_SHEET_NAME, 1], [PRAY_PEOPLE_SHEET_NAME, 1]].forEach(pair => {
+    const sheet = ss.getSheetByName(pair[0]);
+    if (!sheet || sheet.getLastRow() < 2) return;
+    const col = pair[1];
+    const vals = sheet.getRange(2, col, sheet.getLastRow() - 1, 1).getValues();
+    vals.forEach((v, i) => { if (noteItemNorm_(v[0]) === oldName) sheet.getRange(i + 2, col).setValue(newName); });
+  });
+}

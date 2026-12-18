@@ -369,6 +369,7 @@ function renameNoteItem_(name, oldText, newText) {
     const rows = readNoteItemRows_(sheet);
     const s = rows[noteItemKey_(name, oldText)];
     if (s && !rows[noteItemKey_(name, newText)]) sheet.getRange(s.r, NOTE_ITEM_COL.TEXT).setValue(newText);
+    renamePublicPrayerText_(name, '事項', oldText, newText); // 📢 公禱跟著改（公禱.js）
     return { success: true, oldValue: oldText };
   });
 }
@@ -388,6 +389,7 @@ function deleteNoteItem_(name, text) {
       state = JSON.stringify([s.cycle, serializeCell_(s.thisVal), serializeCell_(s.nextVal)]);
       sheet.deleteRow(s.r);
     }
+    removePublicPrayersOf_(name, '事項', text); // 📢 公禱一起拿掉（公禱.js）
     return { success: true, index: index, state: state };
   });
 }
@@ -436,6 +438,7 @@ function renameNoteItemPerson_(oldName, newName) {
   const sheet = ss.getSheetByName(NOTE_ITEM_SHEET_NAME) || getNoteItemSheet_();
   let n = 0;
   renameNoteItemShareToken_(oldName, newName);
+  renamePublicPrayerOwner_(oldName, newName); // 📢 公禱、自禱名單（公禱.js）
   const selected = getNoteItemSelected_();
   if (selected.indexOf(oldName) !== -1) {
     selected[selected.indexOf(oldName)] = newName;
@@ -465,7 +468,8 @@ function renameNoteItemPerson_(oldName, newName) {
 const NOTE_ITEM_SHARE_KEY_ = 'NOTE_ITEM_SHARE_TOKENS';
 // 帶 k 時允許的 action（本人頁用得到的）；其他（名單、群組、進 all.html…）一律拒絕
 const NOTE_ITEM_TOKEN_ACTIONS_ = ['getNoteItems', 'addNoteItem', 'completeNoteItem', 'setNoteItemCycle', 'renameNoteItem', 'deleteNoteItem',
-  'getPrayPeople', 'completePrayPerson', 'setPrayPersonCycle']; // 後三個：👥 為人禱告（自禱名單.js）
+  'getPrayPeople', 'completePrayPerson', 'setPrayPersonCycle', 'addPrayPerson', 'removePrayPerson', // 👥 為人禱告（自禱名單.js）
+  'getPublicPrayers', 'setPublicPrayer', 'completePublicPrayer', 'setPublicPrayerCycle']; // 📢 公禱（公禱.js）
 function getNoteItemShareTokens_() {
   try {
     const m = JSON.parse(PropertiesService.getDocumentProperties().getProperty(NOTE_ITEM_SHARE_KEY_) || '{}');
@@ -560,6 +564,12 @@ function handleNoteItemApi_(e, action) {
     case 'getPrayPeople': return getPrayPeople_(p.name);
     case 'completePrayPerson': return completePrayPerson_(p.name, p.label);
     case 'setPrayPersonCycle': return setPrayPersonCycle_(p.name, p.label, p.value);
+    case 'addPrayPerson': return addPrayPerson_(p.name, p.label);
+    case 'removePrayPerson': return removePrayPerson_(p.name, p.label);
+    case 'getPublicPrayers': return getPublicPrayers_(p.name);
+    case 'setPublicPrayer': return setPublicPrayer_(p.name, p.kind, p.text, p.on);
+    case 'completePublicPrayer': return completePublicPrayer_(p.name, p.id);
+    case 'setPublicPrayerCycle': return setPublicPrayerCycle_(p.name, p.id, p.value);
     case 'restoreNoteItem': return restoreNoteItem_(p.name, p.text, p.index, p.state);
     default: return undefined;
   }
