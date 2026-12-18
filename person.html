@@ -11,9 +11,9 @@
   .wrap { max-width: 640px; margin: 0 auto; padding: 16px; }
   h1 { font-size: 26px; text-align: center; margin: 8px 0 4px; }
   .sub { text-align: center; color: var(--muted); margin-bottom: 14px; }
-  .tabs { display: flex; gap: 6px; justify-content: center; margin-bottom: 12px; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
   .tabs button, .btn { border: 1.5px solid var(--ink); background: #fff; border-radius: 999px; padding: 8px 16px; font-size: 16px; cursor: pointer; }
-  .tabs button { white-space: nowrap; padding: 8px 12px; font-size: 15px; }
+  .tabs button { white-space: nowrap; padding: 8px 6px; font-size: 15px; }
   .tabs button.active { background: #3d4a5c; color: #fff; border-color: #3d4a5c; }
   .card { background: var(--card); border-radius: 22px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
   .badge { display: inline-block; background: var(--green); color: #fff; border-radius: 999px; padding: 4px 14px; font-weight: bold; }
@@ -37,6 +37,8 @@
   .list-item .main { flex: 1; min-width: 0; }
   .list-item .t { font-size: 18px; word-break: break-word; }
   .list-item.due .t::before { content: '⏰ '; }
+  .ptext { font-size: 22px; line-height: 1.5; margin: 14px 0 6px; color: var(--ink); white-space: pre-wrap; }
+  label.pubsw { display: flex; justify-content: center; margin-top: 12px; font-size: 15px; color: var(--muted); }
   .pname { font-size: 32px; font-weight: bold; text-align: center; margin: 16px 0 4px; color: var(--ink); }
   details.plist { margin-top: 14px; }
   details.plist summary { cursor: pointer; color: var(--muted); padding: 8px 0; }
@@ -265,17 +267,61 @@ let duePeople = [];   // 今天要禱告的（翻頁用）
 let ppos = 0;
 let peopleLeader = '';
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+let peopleLoaded = false;
 function loadPrayPeople() {
-  api({ action: 'getPrayPeople', name: personName, k: shareToken || '' }, true)
+  return api({ action: 'getPrayPeople', name: personName, k: shareToken || '' }, true)
     .then(d => {
       people = d.people || [];
       peopleLeader = d.leader || '';
       duePeople = shuffle(people.filter(x => x.due));
       ppos = 0;
-      if (!people.length) return;
-      if (tab === 'people') renderPerson(); else renderTabs();
+      peopleLoaded = true;
+      if (tab === 'people' && !speaking) renderPeopleTab();
+      renderTabs();
     })
     .catch(e => { if (tab === 'people') showStatus('名單載入失敗：' + e.message, true); });
+}
+
+// 📢 公禱（2026-12-18，dg-network 公禱.js）：每個人勾了「📢 公禱」的卡片，大家的自禱頁都看得到，各自完成、各自算日期
+let publicItems = [];  // 全部公禱卡片（含這個人自己的週期／日期）
+let duePublic = [];
+let qpos = 0;
+let publicLoaded = false;
+function loadPublic() {
+  return api({ action: 'getPublicPrayers', name: personName, k: shareToken || '' }, true)
+    .then(d => {
+      publicItems = d.items || [];
+      duePublic = shuffle(publicItems.filter(x => x.due));
+      qpos = 0;
+      publicLoaded = true;
+      // 朗讀中或正在打字就只更新分頁數字，不重畫卡片
+      const ae = document.activeElement;
+      if (speaking || (ae && /^(TEXTAREA|INPUT)$/.test(ae.tagName) && ae.type !== 'checkbox')) { renderTabs(); return; }
+      if (tab === 'public') renderPublicTab();
+      else if (tab === 'today') renderCard();
+      else if (tab === 'people') renderPeopleTab();
+      renderTabs();
+    })
+    .catch(e => { if (tab === 'public') showStatus('公禱載入失敗：' + e.message, true); });
+}
+function isPublic(kind, text) {
+  return publicItems.some(x => x.owner === personName && x.kind === kind && x.text === text);
+}
+function publicToggleHtml(kind, text) {
+  if (groupName || !publicLoaded) return '';
+  return '<label class="switch pubsw"><input type="checkbox" class="pubchk"' + (isPublic(kind, text) ? ' checked' : '') + '> 📢 公禱（大家的自禱頁都會出現）</label>';
+}
+function bindPublicToggle(root, kind, text) {
+  const chk = root.querySelector('.pubchk');
+  if (!chk) return;
+  chk.addEventListener('change', () => {
+    chk.disabled = true;
+    const on = chk.checked;
+    write({ action: 'setPublicPrayer', name: personName, kind, text, on: on ? '1' : '0' })
+      .then(() => { showStatus(on ? '已加入公禱' : '已取消公禱'); return loadPublic(); })
+      .catch(e => { chk.checked = !on; showStatus('設定公禱失敗：' + e.message, true); })
+      .finally(() => { chk.disabled = false; });
+  });
 }
 
 async function loadPerson() {
@@ -293,7 +339,7 @@ async function loadPerson() {
     for (let i = dueItems.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [dueItems[i], dueItems[j]] = [dueItems[j], dueItems[i]]; }
     drawBatch();
     renderPerson();
-    if (!groupName) loadPrayPeople();
+    if (!groupName) { loadPrayPeople(); loadPublic(); }
   } catch (e) {
     app.innerHTML = (shareToken ? '' : '<a class="back" href="person.html">← 名單</a>') + '<h1>' + esc(groupName || personName || '🌿 禱告') + '</h1><div class="empty">載入失敗：' + esc(e.message) + '</div>';
   }
@@ -324,15 +370,16 @@ function renderPerson() {
       .catch(e => { sel.checked = !sel.checked; showStatus('設定失敗：' + e.message, true); })
       .finally(() => { sel.disabled = false; });
   });
-  if (tab === 'today') renderCard(); else if (tab === 'people') renderPeopleTab(); else renderList();
+  if (tab === 'today') renderCard(); else if (tab === 'people') renderPeopleTab(); else if (tab === 'public') renderPublicTab(); else renderList();
 }
 
 function renderTabs() {
   const box = app.querySelector('.tabs');
   if (!box) return;
-  if (tab === 'people' && !people.length) tab = 'today';
+  if (groupName && (tab === 'people' || tab === 'public')) tab = 'today';
   box.innerHTML = '<button data-tab="today">🙏 多方禱告</button><button data-tab="all">📋 全部事項</button>'
-    + (people.length ? '<button data-tab="people">👥 為人禱告' + (duePeople.length ? '（' + duePeople.length + '）' : '') + '</button>' : '');
+    + (groupName ? '' : '<button data-tab="people">👥 為人禱告' + (duePeople.length ? '（' + duePeople.length + '）' : '') + '</button>'
+      + '<button data-tab="public">📢 公禱' + (duePublic.length ? '（' + duePublic.length + '）' : '') + '</button>');
   box.querySelectorAll('button').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tab);
     b.addEventListener('click', () => { stopSpeak(); tab = b.dataset.tab; renderPerson(); });
@@ -342,9 +389,10 @@ function renderTabs() {
 // ===== 👥 為人禱告 =====
 function renderPeopleTab() {
   const body = document.getElementById('body');
-  let html = '<div class="sub" style="margin-bottom:8px">午餐會「' + esc(peopleLeader) + '」小組・今天 ' + duePeople.length + ' 位・共 ' + people.length + ' 位</div>';
+  if (!peopleLoaded) { body.innerHTML = '<div class="empty">載入中…</div>'; return; }
+  let html = '<div class="sub" style="margin-bottom:8px">' + (peopleLeader ? '午餐會「' + esc(peopleLeader) + '」小組・' : '') + '今天 ' + duePeople.length + ' 位・共 ' + people.length + ' 位</div>';
   if (!duePeople.length) {
-    html += '<div class="card"><div class="empty">今天的名單都禱告完了 🙌</div></div>';
+    html += '<div class="card"><div class="empty">' + (people.length ? '今天的名單都禱告完了 🙌' : '還沒有要禱告的人，從下面新增') + '</div></div>';
   } else {
     ppos = ((ppos % duePeople.length) + duePeople.length) % duePeople.length;
     const pp = duePeople[ppos];
@@ -357,13 +405,17 @@ function renderPeopleTab() {
       + '<div class="row"><button class="big complete" id="pdone">✅ 完成</button></div>'
       + '<div class="row"><button class="big nav" id="pprev">◀ 上一位</button><button class="big nav" id="pnext">下一位 ▶</button></div>'
       + '<div class="row"><button class="big speak" id="pspeak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button></div>'
+      + publicToggleHtml('人', duePeople[ppos].label)
       + '</div>';
   }
-  html += '<details class="plist"><summary>📋 全部名單（' + people.length + ' 位）</summary><div id="plst"></div></details>'
-    + '<div class="meta" style="text-align:center">名單來自午餐會來賓名單，在那邊調整分組，這裡會跟著變（約 10 分鐘內）</div>';
+  html += '<div class="add"><input type="text" id="newPerson" placeholder="新增要禱告的人"><button class="btn" id="addPersonBtn">＋ 新增</button></div>'
+    + '<details class="plist"><summary>📋 全部名單（' + people.length + ' 位）</summary><div id="plst"></div></details>'
+    + (peopleLeader ? '<div class="meta" style="text-align:center">午餐會的名單在午餐會來賓名單那邊調整分組，這裡會跟著變（約 10 分鐘內）；自己新增的人可以在全部名單裡移除</div>' : '');
   body.innerHTML = html;
+  bindAddPerson();
   if (duePeople.length) {
     const pp = duePeople[ppos];
+    bindPublicToggle(body, '人', pp.label);
     document.getElementById('cycle').addEventListener('change', e => changePersonCycle(pp, e.target.value));
     document.getElementById('pdone').addEventListener('click', () => completePerson(pp));
     document.getElementById('pless').addEventListener('click', () => shiftAndComplete(pp, +1, true));
@@ -377,9 +429,104 @@ function renderPeopleTab() {
     const div = document.createElement('div');
     div.className = 'list-item' + (x.due ? ' due' : '');
     div.innerHTML = '<div class="main"><div class="t">' + esc(x.name) + (x.note ? ' <span class="meta">' + esc(x.note) + '</span>' : '') + '</div>'
-      + '<div class="meta">' + esc(x.cycle) + '・' + (x.due ? '今天要禱告' : '下次 ' + esc(x.nextDate)) + '</div></div>';
+      + '<div class="meta">' + esc(x.cycle) + '・' + (x.due ? '今天要禱告' : '下次 ' + esc(x.nextDate)) + (isPublic('人', x.label) ? '・📢 公禱' : '') + '</div></div>'
+      + (x.manual ? '<button class="btn del" style="border-radius:12px;font-size:14px">移除</button>' : '');
+    const rm = div.querySelector('button');
+    if (rm) {
+      let armed = 0;
+      rm.addEventListener('click', () => {
+        if (Date.now() - armed > 2500) { armed = Date.now(); rm.textContent = '再按一次移除'; setTimeout(() => { if (rm.isConnected) rm.textContent = '移除'; }, 2500); return; }
+        rm.disabled = true;
+        showStatus('移除中…');
+        write({ action: 'removePrayPerson', name: personName, label: x.label })
+          .then(() => { showStatus('已移除「' + x.name + '」'); loadPublic(); return loadPrayPeople(); })
+          .catch(e => { rm.disabled = false; showStatus('移除失敗：' + e.message, true); });
+      });
+    }
     lst.appendChild(div);
   });
+}
+
+function bindAddPerson() {
+  const input = document.getElementById('newPerson');
+  const go = () => {
+    const label = input.value.replace(/\s+/g, ' ').trim();
+    if (!label) return;
+    if (people.some(x => x.label === label)) { showStatus('「' + label + '」已經在名單裡了', true); return; }
+    input.value = '';
+    showStatus('新增中…');
+    write({ action: 'addPrayPerson', name: personName, label })
+      .then(() => { showStatus('已新增「' + label + '」'); return loadPrayPeople(); })
+      .catch(e => showStatus('新增失敗：' + e.message, true));
+  };
+  document.getElementById('addPersonBtn').addEventListener('click', go);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) go(); });
+}
+
+// ===== 📢 公禱 =====
+function publicTitleOf(x) { return x.kind === '人' ? x.name : x.text; }
+function renderPublicTab() {
+  const body = document.getElementById('body');
+  if (!publicLoaded) { body.innerHTML = '<div class="empty">載入中…</div>'; return; }
+  let html = '<div class="sub" style="margin-bottom:8px">大家勾了「📢 公禱」的禱告・今天 ' + duePublic.length + ' 項・共 ' + publicItems.length + ' 項</div>';
+  if (!duePublic.length) {
+    html += '<div class="card"><div class="empty">' + (publicItems.length ? '今天的公禱都禱告完了 🙌' : '還沒有公禱。在「🙏 多方禱告」或「👥 為人禱告」的卡片勾「📢 公禱」，就會出現在每個人這裡') + '</div></div>';
+  } else {
+    qpos = ((qpos % duePublic.length) + duePublic.length) % duePublic.length;
+    const q = duePublic[qpos];
+    html += '<div class="card">'
+      + '<span class="badge">第 ' + (qpos + 1) + ' 項 / 共 ' + duePublic.length + ' 項</span>'
+      + ' <span class="badge" style="background:#3d4a5c">來自 ' + esc(q.owner) + (q.kind === '人' ? '・為人禱告' : '') + '</span>'
+      + (q.kind === '人'
+        ? '<div class="pname">' + esc(q.name) + '</div>' + (q.note ? '<div class="meta" style="text-align:center;margin-bottom:8px">' + esc(q.note) + '</div>' : '')
+        : '<div class="ptext">' + esc(q.text) + '</div>')
+      + '<label class="small">週期</label>' + cycleSelectHtml(q.cycle)
+      + '<div class="row"><button class="big less" id="qless">🔻 禱告更少</button><button class="big more" id="qmore">🔺 禱告更多</button></div>'
+      + '<div class="row"><button class="big complete" id="qdone">✅ 完成</button></div>'
+      + '<div class="row"><button class="big nav" id="qprev">◀ 上一項</button><button class="big nav" id="qnext">下一項 ▶</button></div>'
+      + '<div class="row"><button class="big speak" id="qspeak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button></div>'
+      + '</div>';
+  }
+  html += '<details class="plist"><summary>📋 全部公禱（' + publicItems.length + ' 項）</summary><div id="qlst"></div></details>';
+  body.innerHTML = html;
+  if (duePublic.length) {
+    const q = duePublic[qpos];
+    document.getElementById('cycle').addEventListener('change', e => changePublicCycle(q, e.target.value));
+    document.getElementById('qdone').addEventListener('click', () => completePublic(q));
+    document.getElementById('qless').addEventListener('click', () => shiftAndComplete(q, +1, 'public'));
+    document.getElementById('qmore').addEventListener('click', () => shiftAndComplete(q, -1, 'public'));
+    document.getElementById('qprev').addEventListener('click', () => { stopSpeak(); qpos--; renderPublicTab(); });
+    document.getElementById('qnext').addEventListener('click', () => { stopSpeak(); qpos++; renderPublicTab(); });
+    document.getElementById('qspeak').addEventListener('click', () => speaking ? stopSpeak(true) : startSpeak());
+  }
+  const lst = document.getElementById('qlst');
+  publicItems.forEach(x => {
+    const div = document.createElement('div');
+    div.className = 'list-item' + (x.due ? ' due' : '');
+    div.innerHTML = '<div class="main"><div class="t">' + esc(publicTitleOf(x)) + '</div>'
+      + '<div class="meta">來自 ' + esc(x.owner) + '・' + esc(x.cycle) + '・' + (x.due ? '今天要禱告' : '下次 ' + esc(x.nextDate)) + '</div></div>';
+    lst.appendChild(div);
+  });
+}
+
+function completePublic(q) {
+  duePublic = duePublic.filter(x => x !== q);
+  q.due = false;
+  showStatus('完成中…');
+  renderTabs();
+  renderPublicTab();
+  return write({ action: 'completePublicPrayer', name: personName, id: q.id })
+    .then(d => { q.nextDate = d.newDate || ''; showStatus('已完成，下次 ' + (d.newDate || '')); if (tab === 'public' && !speaking) renderPublicTab(); })
+    .catch(e => { q.due = true; duePublic.push(q); showStatus('完成失敗：' + e.message, true); renderTabs(); if (tab === 'public') renderPublicTab(); });
+}
+
+function changePublicCycle(q, value) {
+  if (!value) return;
+  const old = q.cycle;
+  q.cycle = value;
+  write({ action: 'setPublicPrayerCycle', name: personName, id: q.id, value })
+    .then(() => showStatus('週期已改成「' + value + '」'))
+    .catch(e => { q.cycle = old; showStatus('改週期失敗：' + e.message, true); });
 }
 
 function completePerson(pp) {
@@ -394,14 +541,14 @@ function completePerson(pp) {
 }
 
 // 禱告更多（週期縮短一格）／更少（拉長一格），然後完成；已經是最短／最長就只完成
-function shiftAndComplete(x, step, isPerson) {
+function shiftAndComplete(x, step, kind) { // kind：false＝事項、true＝為人禱告、'public'＝公禱
   let i = CYCLES.indexOf(x.cycle);
   if (i === -1) i = CYCLES.indexOf('每週');
   const value = CYCLES[Math.max(0, Math.min(CYCLES.length - 1, i + step))];
   if (value !== x.cycle) {
-    if (isPerson) changePersonCycle(x, value); else changeCycle(x, value);
+    if (kind === 'public') changePublicCycle(x, value); else if (kind) changePersonCycle(x, value); else changeCycle(x, value);
   }
-  if (isPerson) completePerson(x); else complete(x);
+  if (kind === 'public') completePublic(x); else if (kind) completePerson(x); else complete(x);
 }
 
 function changePersonCycle(pp, value) {
@@ -470,8 +617,10 @@ function renderCard() {
     + '<div class="row"><button class="big complete" id="done">✅ 完成</button></div>'
     + '<div class="row"><button class="big nav" id="prev">◀ 上一項</button><button class="big nav" id="next">下一項 ▶</button></div>'
     + '<div class="row"><button class="big speak" id="speak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button><button class="big del" id="del">🗑 刪除</button></div>'
+    + publicToggleHtml('事項', it.text)
     + '</div>' + addBoxHtml();
   bindAdd();
+  bindPublicToggle(body, '事項', it.text);
   bindTextEdit(it, document.getElementById('text'));
   document.getElementById('cycle').addEventListener('change', e => changeCycle(it, e.target.value));
   document.getElementById('done').addEventListener('click', () => complete(it));
@@ -616,6 +765,7 @@ function stopSpeak(rerender) {
   if (currentAudio) { try { currentAudio.pause(); } catch (e) {} currentAudio = null; }
   if (rerender && tab === 'today') renderCard();
   if (rerender && tab === 'people') renderPeopleTab();
+  if (rerender && tab === 'public') renderPublicTab();
 }
 
 function fetchTtsUrl(text) {
@@ -696,16 +846,17 @@ async function speakText(text) {
 }
 
 function speakContentOf(it) {
+  if (it.id !== undefined) return publicTitleOf(it) + '。' + (it.cycle || ''); // 📢 公禱
   if (it.label !== undefined) return it.name + '。' + (it.cycle || ''); // 👥 為人禱告：唸名字＋週期
   return (groupName ? it.name + '。' : '') + it.text + '。' + (it.cycle || '');
 }
 
 async function startSpeak() {
   // 🙏 多方禱告（這一輪抽出的）／👥 為人禱告 共用：list() 拿目前分頁的清單，idx 是那個分頁的位置
-  const isPeople = tab === 'people';
-  const list = () => isPeople ? duePeople : batch;
-  const getPos = () => isPeople ? ppos : pos;
-  const rerender = () => { if (tab === (isPeople ? 'people' : 'today')) (isPeople ? renderPeopleTab : renderCard)(); };
+  const mode = tab === 'people' || tab === 'public' ? tab : 'today';
+  const list = () => mode === 'people' ? duePeople : mode === 'public' ? duePublic : batch;
+  const getPos = () => mode === 'people' ? ppos : mode === 'public' ? qpos : pos;
+  const rerender = () => { if (tab === mode) (mode === 'people' ? renderPeopleTab : mode === 'public' ? renderPublicTab : renderCard)(); };
   if (!list().length) return;
   speaking = true;
   rerender();
@@ -721,7 +872,7 @@ async function startSpeak() {
       if (speaking) await speakText(content);
     }
     if (!speaking) break;
-    if (isPeople) ppos++; else pos++;
+    if (mode === 'people') ppos++; else if (mode === 'public') qpos++; else pos++;
     rerender();
   }
   stopSpeak(true);
