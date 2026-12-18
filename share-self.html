@@ -39,9 +39,12 @@
 // 所以這裡拿到的連結就是個人頁「🔗 給本人的連結」那一條。只在開過 all.html 的裝置能用（同 person.html）。
 const API_URL = 'https://script.google.com/macros/s/AKfycbxVIblgOu-oH0viw2Poowfda4a_feDaySi0bU5IQzVC_IDbKIm0oOEDhoVaqfmQuBfe/exec';
 const DEFAULT_NAMES = ['王銓興', '陳豪雷', '賴亮宇', '張天維', '郭大衛', '賴秀華'];
-const DEFAULT_TEMPLATE = '🌿{name}的禱告\n這是你專屬的自禱頁，打開就能為自己的事項禱告（可以朗讀、完成、新增）：\n{url}';
+const DEFAULT_TEMPLATE = '🌿{name}的禱告小幫手\n{url}';
+const OLD_TEMPLATE = '🌿{name}的禱告\n這是你專屬的自禱頁，打開就能為自己的事項禱告（可以朗讀、完成、新增）：\n{url}';
 const NAMES_KEY = 'shareSelfHtml_names';
 const TEMPLATE_KEY = 'shareSelfHtml_template';
+// 2026-12-18 訊息改短：存的是舊的預設內容就換成新的（自己改過的不動）
+try { if (localStorage.getItem(TEMPLATE_KEY) === OLD_TEMPLATE) localStorage.removeItem(TEMPLATE_KEY); } catch (e) {}
 const app = document.getElementById('app');
 
 function esc(s) { return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -124,7 +127,7 @@ function render() {
   document.getElementById('copyAll').addEventListener('click', async () => {
     const ready = names.filter(n => links[n]);
     if (!ready.length) { toast('連結還在讀取中'); return; }
-    const text = ready.map(n => '🌿' + n + '的禱告\n' + links[n]).join('\n\n');
+    const text = ready.map(n => '🌿' + n + '的禱告小幫手\n' + links[n]).join('\n\n');
     toast(await copyText(text) ? '已複製 ' + ready.length + ' 個連結' : '複製失敗');
   });
 
