@@ -598,7 +598,7 @@ function serveSelfPrayPage_(e) {
   const inject = '<script>window.__PERSON_QS = ' + JSON.stringify('?k=' + k) + ';</script>';
   const out = html.replace(/<script/i, inject + '<script');
   return HtmlService.createHtmlOutput(out)
-    .setTitle('🌿' + name + '的禱告小幫手')
+    .setTitle('Prayerbook・' + name)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 // 快取 10 分鐘（改了 person.html 最多 10 分鐘後生效）；抓失敗時用 6 小時的備份
