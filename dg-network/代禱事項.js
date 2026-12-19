@@ -572,6 +572,7 @@ function handleNoteItemApi_(e, action) {
     case 'completePublicPrayer': return completePublicPrayer_(p.name, p.id);
     case 'setPublicPrayerCycle': return setPublicPrayerCycle_(p.name, p.id, p.value);
     case 'getAssignedPrayers': return getAssignedPrayers_(p.name);
+    case 'assignPrayerPerson': return assignPrayerPerson_(p.name, p.target, p.on);
     case 'assignPrayerItem': return assignPrayerItem_(p.name, p.text, p.target, p.on);
     case 'getPrayerAssignments': return getPrayerAssignments_(p.name);
     case 'restoreNoteItem': return restoreNoteItem_(p.name, p.text, p.index, p.state);

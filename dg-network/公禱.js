@@ -15,7 +15,7 @@
 const PUBLIC_PRAYER_SHEET_NAME = '公禱';
 const PUBLIC_PRAYER_LOG_SHEET_NAME = '公禱紀錄';
 const PUBLIC_PRAYER_DEFAULT_CYCLE_ = '每天';
-const PUBLIC_PRAYER_KINDS_ = ['事項', '人'];
+const PUBLIC_PRAYER_KINDS_ = ['事項', '人', '全人']; // 全人＝整個人指定代禱（D 欄＝提出者本人姓名）
 
 function getPublicPrayerSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -67,6 +67,10 @@ function normPublicKind_(kind) {
 
 // 這張卡片還在不在（事項還在備註裡、人還在名單裡）；讀不到名單時當作還在
 function publicPrayerAlive_(entry, ctx) {
+  if (entry.kind === '全人') {
+    if (!ctx.persons) ctx.persons = readNotePersons_().persons;
+    return !!ctx.persons[entry.owner] || nameHasShareToken_(entry.owner);
+  }
   if (entry.kind === '事項') {
     if (!ctx.persons) ctx.persons = readNotePersons_().persons;
     const p = ctx.persons[entry.owner];
@@ -214,6 +218,9 @@ function renamePublicPrayerOwner_(oldName, newName) {
     const vals = sheet.getRange(2, col, sheet.getLastRow() - 1, 1).getValues();
     vals.forEach((v, i) => { if (noteItemNorm_(v[0]) === oldName) sheet.getRange(i + 2, col).setValue(newName); });
   });
+  const pub = ss.getSheetByName(PUBLIC_PRAYER_SHEET_NAME);
+  if (pub) readPublicPrayers_(pub).filter(en => en.kind === '全人' && en.text === oldName)
+    .forEach(en => pub.getRange(en.r, 4).setValue(newName));
 }
 
 // ===== 指定代禱（2026-12-18）=====
@@ -242,6 +249,32 @@ function assignPrayerItem_(owner, text, target, on) {
   });
 }
 
+// 整個人指定（2026-12-19）：owner 這個人（全部事項）指定給 target，target 的「👥 為人禱告」多一張「為 owner 禱告」
+function assignPrayerPerson_(owner, target, on) {
+  owner = noteItemNorm_(owner);
+  target = noteItemNorm_(target);
+  const turnOn = on === true || on === '1' || on === 'true';
+  if (!owner || !target) throw new Error('要指定的人都要有');
+  if (owner === target) throw new Error('不用指定給自己');
+  if (turnOn) {
+    const persons = readNotePersons_().persons;
+    if (!persons[owner]) throw new Error('禱告網絡裡找不到「' + owner.slice(0, 20) + '」');
+    if (!persons[target] && !nameHasShareToken_(target)) throw new Error('禱告網絡裡找不到「' + target.slice(0, 20) + '」');
+  }
+  return withGroupLock_(() => {
+    const sheet = getPublicPrayerSheet_();
+    const hits = readPublicPrayers_(sheet).filter(en => en.target === target && en.owner === owner && en.kind === '全人');
+    if (turnOn) {
+      if (hits.length) return { success: true, id: hits[0].id };
+      const id = Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+      sheet.appendRow([id, owner, '全人', owner, new Date(), target]);
+      return { success: true, id: id };
+    }
+    hits.sort((a, b) => b.r - a.r).forEach(en => sheet.deleteRow(en.r));
+    return { success: true };
+  });
+}
+
 function nameHasShareToken_(name) {
   try { return !!getNoteItemShareTokens_()[name]; } catch (err) { return false; }
 }
@@ -252,7 +285,7 @@ function getPrayerAssignments_(owner) {
   return {
     assignments: readPublicPrayers_(getPublicPrayerSheet_())
       .filter(en => en.target && en.owner === owner)
-      .map(en => ({ text: en.text, target: en.target }))
+      .map(en => ({ text: en.text, target: en.target, whole: en.kind === '全人' }))
   };
 }
 
@@ -268,8 +301,10 @@ function getAssignedPrayers_(viewer) {
   entries.forEach(en => {
     if (!publicPrayerAlive_(en, ctx)) return;
     const s = logs[prayPeopleKey_(viewer, en.id)] || {};
+    const whole = en.kind === '全人';
     items.push({
-      id: en.id, owner: en.owner, text: en.text,
+      id: en.id, owner: en.owner, whole: whole,
+      text: whole ? ((ctx.persons[en.owner] || { lines: [] }).lines.join('\n')) : en.text,
       cycle: s.cycle || PUBLIC_PRAYER_DEFAULT_CYCLE_,
       ownCycle: !!s.cycle,
       due: isDueToday_(s.nextVal),
