@@ -4227,6 +4227,51 @@ function speakTextOfCard() {
 
 // 跟 index.html 一致：「純朗讀模式」關掉時，連禱會邊唸邊標記完成（不是只翻頁）。
 // 只有這項的來源支援「完成」才會真的標記完成（habit 沒有完成概念，一律當純朗讀跳過）。
+// 🧺 批次朗讀一組：第 1 遍從目前這項唸到組尾，之後每一遍 1→2→3（組裡被完成／刪除的自動略過）。
+// 回傳 'stop'（停止朗讀或沒唸出來）、'interrupted'（使用者按了別的，從畫面上的那項重來）、或 { count }（唸完整組）。
+async function runBatchGroupPass(gid, isPureMode) {
+  const groupNow = () => viewItems.filter(it => it._batchGid === gid);
+  const first = groupNow();
+  const isBible = first.length && first.every(it => it.source === 'bible');
+  const times = isBible ? bibleRepeatCount : repeatCount;
+  const startIdx = Math.max(0, first.indexOf(viewItems[cachePos]));
+  for (let pass = 0; pass < times; pass++) {
+    const list = groupNow();
+    if (!list.length) break;
+    for (let k = pass === 0 ? startIdx : 0; k < list.length; k++) {
+      if (!autoPlayActive) return 'stop';
+      const it = list[k];
+      const pos = viewItems.indexOf(it);
+      if (pos === -1) continue; // 唸的途中被完成／刪除
+      if (pos !== cachePos) renderFromView(pos);
+      const nextIt = list[k + 1] || (pass + 1 < times ? list[0] : null);
+      if (nextIt) prefetchZephyr(textOfItem(nextIt));
+      el.speakBtn.textContent = `⏹ 停止朗讀（第 ${pass + 1}/${times} 輪・${k + 1}/${list.length}）`;
+      const ok = await speakOnePass(speakTextOfCard(), isBible && times === 1 ? null : pass + 1);
+      if (!autoPlayActive) return 'stop';
+      if (autoPlayInterrupted) return 'interrupted';
+      if (!ok && !isPureMode) {
+        autoPlayActive = false;
+        el.speakBtn.textContent = '🔊 開始朗讀';
+        showStatus('朗讀沒有正常播出，已停止連禱（這組沒有標記完成）', true);
+        return 'stop';
+      }
+    }
+  }
+  const remaining = groupNow();
+  if (!isPureMode) {
+    // 唸完整組才一起完成（不重複的習慣在朗讀時不刪除，只當今天先不看，要刪請按面板上的 🗑）
+    const done = remaining.filter(it => SOURCE_CONFIG[it.source].complete);
+    done.forEach(it => SOURCE_CONFIG[it.source].complete(it).catch(err => batchRollback([it], err)));
+    const cur = currentItem();
+    removeItemsKeepCurrent(done);
+    if (cur && done.indexOf(cur) !== -1) autoPlayInterrupted = false; // 自己移除目前這項，不算打斷
+    // 組裡沒有完成概念的（不會發生，保險）就跳下一組
+    if (remaining.length > done.length) { batchJumpGroup(1); autoPlayInterrupted = false; }
+  }
+  return { count: remaining.length };
+}
+
 async function runAutoPlay() {
   const isPureMode = el.pureReadToggle.checked; // 記錄本次開始時的模式，中途切換不影響這次執行
   const totalAtStart = viewItems.length;
@@ -4239,6 +4284,36 @@ async function runAutoPlay() {
         el.speakBtn.textContent = '🔊 開始朗讀';
         showStatus('今天的禱告事項都完成了 🙏');
         return;
+      }
+
+      // 🧺 批次模式（2026-12-19）：一組三項用 1→2→3、1→2→3… 的方式重複唸，唸完整組才一起完成／換下一組
+      const curItem = viewItems[cachePos];
+      if (isBatchModeActive() && curItem && curItem._batchGid !== undefined) {
+        const result = await runBatchGroupPass(curItem._batchGid, isPureMode);
+        if (result === 'stop') return;
+        if (result === 'interrupted') {
+          autoPlayInterrupted = false;
+          await new Promise(r => setTimeout(r, 300));
+          continue;
+        }
+        if (isPureMode) {
+          loopCount += result.count;
+          if (loopCount >= totalAtStart) {
+            autoPlayActive = false;
+            el.speakBtn.textContent = '🔊 開始朗讀';
+            showStatus('本輪已唸完一遍（未標記完成）🙏');
+            return;
+          }
+          batchJumpGroup(1);
+          autoPlayInterrupted = false; // batchJumpGroup 會設打斷旗標，這裡是自己換組
+        }
+        if (viewItems.length === 0) {
+          autoPlayActive = false;
+          el.speakBtn.textContent = '🔊 開始朗讀';
+          showStatus('今天的禱告事項都完成了 🙏');
+          return;
+        }
+        continue;
       }
 
       // 預抓下一項的 Zephyr 語音（翻到下一項或完成後下一項都是 cachePos + 1 那張）
