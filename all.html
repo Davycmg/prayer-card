@@ -495,7 +495,7 @@
     <input type="checkbox" id="batchModeToggle" checked>
     <span class="slider"></span>
   </label>
-  <span>🧺 批次禱告（只選「多方」或「習慣」時，一次三項）</span>
+  <span>🧺 批次禱告（有選「多方」或「習慣」時，一次三項）</span>
 </div>
 
 <div class="toggle-row" id="randomOrderRow">
@@ -2099,7 +2099,7 @@ function applyFilter() {
 
   // 📖 經文（2026-12-04）：經文照章節順序，跟其他所選來源一項一項交錯（經文、其他、經文、其他…），
   // 朗讀／翻頁就是「一次經文、一次經文以外所選的標籤」；某一邊用完了，剩下的接在後面。
-  const bibles = viewItems.filter(it => it.source === 'bible').sort((a, b) => a.idx - b.idx);
+  const bibles = isBatchModeActive() ? [] : viewItems.filter(it => it.source === 'bible').sort((a, b) => a.idx - b.idx);
   if (bibles.length) {
     const others = viewItems.filter(it => it.source !== 'bible');
     const merged = [];
@@ -3306,14 +3306,14 @@ function setCycleAndComplete(item, newCycle) {
 }
 
 // ===== 🧺 批次禱告（2026-12-19）=====
-// 只選「🙏 多方」或「🔁 習慣」（或這兩個）時：清單排成三項一組，卡片上方的面板列出目前這一組三項，
+// 篩選有選「🙏 多方」或「🔁 習慣」時（可以同時選其他來源，含經文）：清單排成三項一組，卡片上方的面板列出目前這一組三項，
 // 每項可以獨立改週期／完成，也可以整組改週期／整組完成；「下一組」一次跳三項。
 // 連續朗讀照 viewItems 的順序一項一項唸，所以就是一組三項唸完接下一組。
 // 分組規則：同一個來源＋同週期的先洗牌、三項一組；湊不滿三項的剩餘項目再合成混合組；
 // 組的順序隨機，但盡量不讓相鄰兩組是同一個週期。習慣：不重複的行程（過去的最前面）一律排在最前面。
+// 經文照章節順序三節一組，跟其他組一組一組交錯。不重複的習慣在面板上是「🗑 刪除」（刪掉日曆行程），不是完成。
 const BATCH_SIZE = 3;
 const BATCH_MODE_KEY = 'allHtml_batchMode';
-const BATCH_SOURCES = ['multi', 'habit'];
 var batchSnapshot = null; // { gid, items, done: Map(item → 顯示文字), shownAt }
 var batchGroupInfo = {};  // gid → { label }
 var batchAllArmed = false;
@@ -3332,72 +3332,77 @@ var batchAllArmTimer = null;
 
 function isBatchModeActive() {
   const t = document.getElementById('batchModeToggle');
-  return !!t && t.checked && activeSources.size > 0 && [...activeSources].every(s => BATCH_SOURCES.includes(s));
+  return !!t && t.checked && (activeSources.has('multi') || activeSources.has('habit'));
 }
 
-function batchCycleLabel(item) {
-  return item.source === 'multi' ? (speakableCycle(item.cycle) || '沒設週期') : (item.cycle || '沒設週期');
+function isOneOffHabit(item) { return item.source === 'habit' && !item.recurringEventId; }
+function batchGroupLabel(item) {
+  const config = SOURCE_CONFIG[item.source];
+  const src = filterKeyOf(item) === 'line' ? '💬 LINE' : config.label;
+  if (!config.cycle.show) return src;
+  return src + '・' + (item.source === 'multi' ? (speakableCycle(item.cycle) || '沒設週期') : (item.cycle || '沒設週期'));
 }
 
 function buildBatchOrder(items, random) {
-  const shuffle = (arr) => {
-    if (random) {
-      for (let i = arr.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [arr[i], arr[j]] = [arr[j], arr[i]];
-      }
-    }
-    return arr;
-  };
   const chunk = (arr) => { const out = []; for (let i = 0; i < arr.length; i += BATCH_SIZE) out.push(arr.slice(i, i + BATCH_SIZE)); return out; };
+  // 先照一般規則排一次（隨機＝洗牌＋LINE 重要性排序；不隨機＝依週期），之後每個桶子沿用這個順序
+  items = items.slice();
+  if (random) shuffleItems(items); else sortItemsByCycleDesc(items);
+
+  // 📖 經文：照章節順序三節一組，跟其他組一組一組交錯
+  const bibleGroups = chunk(items.filter(it => it.source === 'bible').sort((a, b) => a.idx - b.idx))
+    .map(g => ({ key: 'bible', items: g, label: '📖 經文' }));
+  const rest = items.filter(it => it.source !== 'bible');
 
   // 1. 不重複的習慣最前面（過去的再更前面）
-  const isOneOff = it => it.source === 'habit' && !it.recurringEventId;
-  const oneOff = items.filter(isOneOff);
-  const front = shuffle(oneOff.filter(isPastOneOffHabit)).concat(shuffle(oneOff.filter(it => !isPastOneOffHabit(it))));
+  const oneOff = rest.filter(isOneOffHabit);
+  const front = oneOff.filter(isPastOneOffHabit).concat(oneOff.filter(it => !isPastOneOffHabit(it)));
   const frontGroups = chunk(front).map(g => ({ key: 'habit|oneoff', items: g, label: '不重複的習慣' }));
 
-  // 2. 其餘依「來源＋週期」分桶，桶內洗牌後三項一組
+  // 2. 其餘依「篩選來源＋週期」分桶，三項一組
+  const keyOf = it => filterKeyOf(it) + '|' + (it.cycle || '');
   const buckets = new Map();
-  items.filter(it => !isOneOff(it)).forEach(it => {
-    const k = it.source + '|' + (it.cycle || '');
+  rest.filter(it => !isOneOffHabit(it)).forEach(it => {
+    const k = keyOf(it);
     if (!buckets.has(k)) buckets.set(k, []);
     buckets.get(k).push(it);
   });
   const groups = [];
   const leftovers = [];
+  buckets.forEach((list, k) => {
+    const full = Math.floor(list.length / BATCH_SIZE) * BATCH_SIZE;
+    chunk(list.slice(0, full)).forEach(g => groups.push({ key: k, items: g, label: batchGroupLabel(g[0]) }));
+    leftovers.push(...list.slice(full));
+  });
+  // 3. 湊不滿三項的：同來源、週期相近的排在一起再三項一組
   const cycleRank = it => {
-    const opts = (SOURCE_CONFIG[it.source].cycle.options) || [];
+    const opts = SOURCE_CONFIG[it.source].cycle.options || [];
     const i = opts.indexOf(it.cycle);
     return i === -1 ? 999 : i;
   };
-  buckets.forEach((list, k) => {
-    if (!random) list.sort((a, b) => cycleRank(b) - cycleRank(a));
-    shuffle(list);
-    const full = Math.floor(list.length / BATCH_SIZE) * BATCH_SIZE;
-    chunk(list.slice(0, full)).forEach(g => groups.push({ key: k, items: g, label: batchCycleLabel(g[0]) }));
-    leftovers.push(...list.slice(full));
-  });
-  // 3. 湊不滿三項的：週期相近的排在一起再三項一組
-  leftovers.sort((a, b) => (a.source === b.source ? 0 : a.source < b.source ? -1 : 1) || cycleRank(a) - cycleRank(b));
+  leftovers.sort((a, b) => filterKeyOf(a).localeCompare(filterKeyOf(b)) || cycleRank(a) - cycleRank(b));
   chunk(leftovers).forEach((g, i) => {
-    const sameKey = g.every(it => it.source === g[0].source && (it.cycle || '') === (g[0].cycle || ''));
-    groups.push(sameKey
-      ? { key: g[0].source + '|' + (g[0].cycle || ''), items: g, label: batchCycleLabel(g[0]) }
-      : { key: 'mix|' + i, items: g, label: '混合週期' });
+    const same = g.every(it => keyOf(it) === keyOf(g[0]));
+    groups.push(same ? { key: keyOf(g[0]), items: g, label: batchGroupLabel(g[0]) } : { key: 'mix|' + i, items: g, label: '混合' });
   });
 
-  // 4. 排組的順序：隨機，但相鄰兩組不同週期（某個週期多到不得不連續時才連續）
+  // 4. 排組的順序：隨機，但相鄰兩組不同週期（某週期多到不得不連續時才連續）
   const byKey = new Map();
-  shuffle(groups).forEach(g => { if (!byKey.has(g.key)) byKey.set(g.key, []); byKey.get(g.key).push(g); });
+  if (random) {
+    for (let i = groups.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [groups[i], groups[j]] = [groups[j], groups[i]];
+    }
+  }
+  groups.forEach(g => { if (!byKey.has(g.key)) byKey.set(g.key, []); byKey.get(g.key).push(g); });
   const ordered = [];
   let prev = frontGroups.length ? frontGroups[frontGroups.length - 1].key : null;
   let total = groups.length;
+  const count = k => byKey.get(k).length;
   while (total > 0) {
-    const keys = [...byKey.keys()].filter(k => byKey.get(k).length);
+    const keys = [...byKey.keys()].filter(k => count(k));
     let cand = keys.filter(k => k !== prev);
     if (!cand.length) cand = keys;
-    const count = k => byKey.get(k).length;
     let pick = cand.find(k => count(k) > total - count(k)); // 太多的那個週期現在不排，後面就一定會連續
     if (!pick) {
       if (random) {
@@ -3412,9 +3417,17 @@ function buildBatchOrder(items, random) {
     total--;
   }
 
+  // 5. 經文組跟其他組一組一組交錯（經文、其他、經文、其他…），某一邊用完剩下的接在後面
+  const others = frontGroups.concat(ordered);
+  const all = [];
+  for (let i = 0; i < Math.max(bibleGroups.length, others.length); i++) {
+    if (i < bibleGroups.length) all.push(bibleGroups[i]);
+    if (i < others.length) all.push(others[i]);
+  }
+
   batchGroupInfo = {};
   const out = [];
-  frontGroups.concat(ordered).forEach((g, gid) => {
+  all.forEach((g, gid) => {
     batchGroupInfo[gid] = { label: g.label };
     g.items.forEach(it => { it._batchGid = gid; out.push(it); });
   });
@@ -3460,21 +3473,32 @@ function batchRollback(items, err) {
 }
 
 // 完成（多方＝completeByRow；習慣＝今天先不看）
+// 不重複的習慣＝刪除日曆行程（2026-12-19 使用者指定：過去的一次性行程禱告完就刪掉）；
+// 重複的習慣若刪除會把整個系列刪掉，所以維持「完成＝今天先不看」。
+function batchActionOf(item) {
+  if (isOneOffHabit(item)) return 'delete';
+  return SOURCE_CONFIG[item.source].complete ? 'complete' : null;
+}
 function batchComplete(items) {
+  items = items.filter(it => batchActionOf(it));
   if (!items.length) return;
-  items.forEach(it => batchSnapshot && batchSnapshot.done.set(it, '✅ 已完成'));
+  items.forEach(it => batchSnapshot && batchSnapshot.done.set(it, batchActionOf(it) === 'delete' ? '🗑 已刪除' : '✅ 已完成'));
   removeItemsKeepCurrent(items);
-  showStatus(items.length > 1 ? '整組 ' + items.length + ' 項完成中…' : '完成中…', true);
-  Promise.all(items.map(it => SOURCE_CONFIG[it.source].complete(it).catch(err => { batchRollback([it], err); throw err; })))
-    .then(() => showStatus(items.length > 1 ? '整組 ' + items.length + ' 項已完成 ✓' : '已標記完成 ✓'))
+  showStatus(items.length > 1 ? '整組 ' + items.length + ' 項處理中…' : '處理中…', true);
+  Promise.all(items.map(it => {
+    const config = SOURCE_CONFIG[it.source];
+    const p = batchActionOf(it) === 'delete' ? config.delete.run(it) : config.complete(it);
+    return p.catch(err => { batchRollback([it], err); throw err; });
+  }))
+    .then(() => showStatus(items.length > 1 ? '整組 ' + items.length + ' 項已完成 ✓' : '已完成 ✓'))
     .catch(() => {});
 }
 
-// 改週期：多方＝改週期＋完成（跟主卡片一樣的規則）；習慣＝只改日曆的重複規則，不完成
+// 改週期：多方＝改週期＋完成（跟主卡片一樣的規則）；其他來源（習慣、網絡…）＝只改週期，不完成
 function batchSetCycle(items, newCycle) {
   if (!items.length || !newCycle) return;
   const multis = items.filter(it => it.source === 'multi');
-  const habits = items.filter(it => it.source === 'habit');
+  const habits = items.filter(it => it.source !== 'multi' && SOURCE_CONFIG[it.source].cycle.show);
   if (multis.length) {
     multis.forEach(it => batchSnapshot && batchSnapshot.done.set(it, '✅ 改成「' + speakableCycle(newCycle) + '」並完成'));
     removeItemsKeepCurrent(multis);
@@ -3488,7 +3512,7 @@ function batchSetCycle(items, newCycle) {
     const old = it.cycle;
     if (old === newCycle) return;
     it.cycle = newCycle;
-    SOURCE_CONFIG.habit.cycle.save(it, newCycle)
+    SOURCE_CONFIG[it.source].cycle.save(it, newCycle)
       .then(() => showStatus('週期已更新'))
       .catch(err => { it.cycle = old; showStatus('週期同步失敗：' + err.message, true); renderBatchPanel(); });
   });
@@ -3551,11 +3575,13 @@ function renderBatchPanel() {
     box.className = 'batch-item' + (it === cur ? ' current' : '') + (doneLabel ? ' done' : '');
     const text = document.createElement('div');
     text.className = 'batch-item-text';
-    text.textContent = (i + 1) + '. ' + (it.text || '');
+    text.textContent = (i + 1) + '. ' + (it.source === 'bible' ? it.book + ' ' + it.ch + ':' + it.vl + '　' : '') + (it.text || '');
     box.appendChild(text);
     const meta = document.createElement('div');
     meta.className = 'batch-item-meta';
-    meta.textContent = (it.source === 'habit' ? '🔁 習慣・' + habitWhenOf(it).label : '🙏 多方' + (it.tag ? '・' + it.tag : ''));
+    meta.textContent = it.source === 'habit' ? '🔁 習慣・' + habitWhenOf(it).label
+      : it.source === 'noteitem' ? '🌿 ' + it.name + ' 的事項'
+      : (filterKeyOf(it) === 'line' ? '💬 LINE' : SOURCE_CONFIG[it.source].label) + (it.tag ? '・' + it.tag : '');
     box.appendChild(meta);
     const ctrl = document.createElement('div');
     ctrl.className = 'batch-item-ctrl';
@@ -3572,24 +3598,52 @@ function renderBatchPanel() {
         stopSpeakingIfNeeded();
         renderFromView(pos);
       });
-      const sel = document.createElement('select');
-      sel.innerHTML = '<option value="">' + (it.source === 'multi' ? '週期（改了就完成）' : '週期') + '</option>';
-      SOURCE_CONFIG[it.source].cycle.options.forEach(v => {
-        const o = document.createElement('option');
-        o.value = v; o.textContent = v;
-        sel.appendChild(o);
-      });
-      sel.value = it.cycle || '';
-      sel.addEventListener('change', () => {
-        if (!sel.value || sel.value === it.cycle) return;
-        batchSetCycle([it], sel.value);
-      });
-      ctrl.appendChild(sel);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = '✅ 完成';
-      btn.addEventListener('click', () => { if (batchCompletionAllowed()) batchComplete([it]); });
-      ctrl.appendChild(btn);
+      if (SOURCE_CONFIG[it.source].cycle.show) {
+        const sel = document.createElement('select');
+        sel.innerHTML = '<option value="">' + (it.source === 'multi' ? '週期（改了就完成）' : '週期') + '</option>';
+        SOURCE_CONFIG[it.source].cycle.options.forEach(v => {
+          const o = document.createElement('option');
+          o.value = v; o.textContent = v;
+          sel.appendChild(o);
+        });
+        sel.value = it.cycle || '';
+        sel.addEventListener('change', () => {
+          if (!sel.value || sel.value === it.cycle) return;
+          batchSetCycle([it], sel.value);
+        });
+        ctrl.appendChild(sel);
+      } else {
+        const sp = document.createElement('span');
+        sp.style.flex = '1';
+        ctrl.appendChild(sp);
+      }
+      const action = batchActionOf(it);
+      if (action === 'delete') {
+        // 不重複的習慣：點兩下刪除日曆行程
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.background = 'var(--text-danger)';
+        btn.textContent = '🗑 刪除';
+        let armed = false, timer = null;
+        btn.addEventListener('click', () => {
+          if (!armed) {
+            armed = true;
+            btn.textContent = '再按一次刪除';
+            btn.classList.add('armed');
+            timer = setTimeout(() => { armed = false; btn.textContent = '🗑 刪除'; btn.classList.remove('armed'); }, DELETE_ARM_MS);
+            return;
+          }
+          clearTimeout(timer);
+          batchComplete([it]);
+        });
+        ctrl.appendChild(btn);
+      } else if (action === 'complete') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = '✅ 完成';
+        btn.addEventListener('click', () => { if (batchCompletionAllowed()) batchComplete([it]); });
+        ctrl.appendChild(btn);
+      }
     }
     box.appendChild(ctrl);
     panel.appendChild(box);
@@ -3600,16 +3654,16 @@ function renderBatchPanel() {
     all.className = 'batch-all';
     const sel = document.createElement('select');
     const multiOnly = pending.every(it => it.source === 'multi');
-    const habitOnly = pending.every(it => it.source === 'habit');
+    const sameSrc = pending.every(it => it.source === pending[0].source) && SOURCE_CONFIG[pending[0].source].cycle.show;
     sel.innerHTML = '<option value="">整組改週期' + (multiOnly ? '（並完成）' : '') + '</option>';
-    if (multiOnly || habitOnly) {
+    if (sameSrc) {
       SOURCE_CONFIG[pending[0].source].cycle.options.forEach(v => {
         const o = document.createElement('option');
         o.value = v; o.textContent = v;
         sel.appendChild(o);
       });
     } else {
-      sel.disabled = true; // 多方和習慣混在同一組：兩邊週期選項不同，請各自改
+      sel.style.display = 'none'; // 不同來源混在同一組（週期選項不同）或沒有週期的來源：請各自改
     }
     sel.addEventListener('change', () => {
       if (!sel.value) return;
@@ -3619,7 +3673,10 @@ function renderBatchPanel() {
     all.appendChild(sel);
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = batchAllArmed ? '再按一次：整組完成' : '✅ 整組完成（' + pending.length + '）';
+    const actionable = pending.filter(it => batchActionOf(it));
+    const hasDelete = actionable.some(it => batchActionOf(it) === 'delete');
+    const allWord = hasDelete ? (actionable.every(it => batchActionOf(it) === 'delete') ? '整組刪除' : '整組完成／刪除') : '整組完成';
+    btn.textContent = batchAllArmed ? '再按一次：' + allWord : (hasDelete ? '🗑 ' : '✅ ') + allWord + '（' + actionable.length + '）';
     if (batchAllArmed) btn.classList.add('armed');
     btn.addEventListener('click', () => {
       if (!batchAllArmed) {
@@ -3631,7 +3688,7 @@ function renderBatchPanel() {
       }
       batchAllArmed = false;
       clearTimeout(batchAllArmTimer);
-      if (batchCompletionAllowed()) batchComplete(pending);
+      if (batchCompletionAllowed()) batchComplete(actionable);
       else renderBatchPanel();
     });
     all.appendChild(btn);
