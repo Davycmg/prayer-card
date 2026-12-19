@@ -4233,20 +4233,20 @@ function noteSpoken(item) {
   return !!item && (item.source !== 'network' || speakFullItem === item);
 }
 
-function textOfItem(item) {
+function textOfItem(item, noCycle) {
   if (!item) return '';
   if (item.source === 'bible') return bibleSpeakText(item);
-  return joinSpeak([item.source === 'noteitem' ? speakableText(item.name) : '', speakableText(item.text), noteSpoken(item) ? speakableText(item.note) : '', speakableCycle(item.cycle)]);
+  return joinSpeak([item.source === 'noteitem' ? speakableText(item.name) : '', speakableText(item.text), noteSpoken(item) ? speakableText(item.note) : '', noCycle ? '' : speakableCycle(item.cycle)]);
 }
 
 // 朗讀內容＝卡片文字＋備註（2026-11-12：網絡禱告等有備註的項目，備註也要一起唸）。
 // 用畫面上的備註框，所以可編輯備註改到一半也會唸最新內容；沒顯示備註就只唸文字。
-function speakTextOfCard() {
+function speakTextOfCard(noCycle) {
   const cur = currentItem();
   if (cur && cur.source === 'bible') return bibleSpeakText(cur);
   const text = (cur && cur.source === 'noteitem' ? speakableText(cur.name) + '。' : '') + speakableText(el.itemText.value);
   const note = el.noteText.style.display !== 'none' && noteSpoken(currentItem()) ? speakableText(el.noteText.value) : '';
-  const cycle = el.cycleRow.style.display !== 'none' ? speakableCycle(el.cycleSelect.value) : '';
+  const cycle = !noCycle && el.cycleRow.style.display !== 'none' ? speakableCycle(el.cycleSelect.value) : '';
   return joinSpeak([text, note, cycle]);
 }
 
@@ -4264,6 +4264,9 @@ async function runBatchGroupPass(gid, isPureMode) {
     const list = groupNow();
     if (!list.length) break;
     let announced = false; // 輪數只在每一輪的第一項前唸一次（2026-12-19 使用者：「1」唸太多次）
+    // 整組週期都一樣時，週期只在每一輪第一項的尾巴唸（2026-12-19）
+    const cyc = list.map(it => it.source === 'bible' ? '' : speakableCycle(it.cycle));
+    const sameCycle = list.length > 1 && cyc[0] !== '' && cyc.every(c => c === cyc[0]);
     for (let k = pass === 0 ? startIdx : 0; k < list.length; k++) {
       if (!autoPlayActive) return 'stop';
       const it = list[k];
@@ -4271,9 +4274,9 @@ async function runBatchGroupPass(gid, isPureMode) {
       if (pos === -1) continue; // 唸的途中被完成／刪除
       if (pos !== cachePos) renderFromView(pos);
       const nextIt = list[k + 1] || (pass + 1 < times ? list[0] : null);
-      if (nextIt) prefetchZephyr(textOfItem(nextIt));
+      if (nextIt) prefetchZephyr(textOfItem(nextIt, sameCycle && !(nextIt === list[0] && !list[k + 1])));
       el.speakBtn.textContent = `⏹ 停止朗讀（第 ${pass + 1}/${times} 輪・${k + 1}/${list.length}）`;
-      const ok = await speakOnePass(speakTextOfCard(), (isBible && times === 1) || announced ? null : pass + 1);
+      const ok = await speakOnePass(speakTextOfCard(sameCycle && announced), (isBible && times === 1) || announced ? null : pass + 1);
       announced = true;
       if (!autoPlayActive) return 'stop';
       if (autoPlayInterrupted) return 'interrupted';
