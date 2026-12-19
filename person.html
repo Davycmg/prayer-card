@@ -26,16 +26,32 @@
   .tabs button { white-space: nowrap; padding: 12px 6px; background: #fff; color: var(--muted); border-radius: 0; border-bottom: 3px solid transparent; }
   .tabs button.active { color: var(--brand); border-bottom-color: var(--brand); }
   .card { background: var(--card); border-radius: 10px; padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
-  #body { position: relative; }
-  #body.dragging { overflow: hidden; }
-  .card.ghost { position: absolute; left: 0; right: 0; z-index: 5; pointer-events: none; overflow: hidden; }
-  .card.in-up { animation: inUp .3s cubic-bezier(.2,.8,.2,1); }
-  .card.in-down { animation: inDown .3s cubic-bezier(.2,.8,.2,1); }
-  .card.settle .row, .card.settle select, .card.settle label, .card.settle .pubsw { animation: fadeIn .25s ease-out; }
-  @keyframes inUp { from { transform: translateY(70%); opacity: .3; } to { transform: none; opacity: 1; } }
-  @keyframes inDown { from { transform: translateY(-70%); opacity: .3; } to { transform: none; opacity: 1; } }
-  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-  .swipehint { text-align: center; color: var(--muted); font-size: 13px; margin-top: 8px; }
+  /* 動態牆（2026-12-19）：卡片一張接一張往下排，像 Facebook 一樣直接捲 */
+  .feedbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 2px 8px; color: var(--muted); font-size: 14px; }
+  .feedbar .btn { padding: 6px 12px; font-size: 14px; }
+  .post { margin-bottom: 10px; padding: 12px 14px 4px; transition: opacity .25s, transform .25s; }
+  .post.reading { box-shadow: 0 0 0 3px var(--brand), 0 1px 2px rgba(0,0,0,.2); }
+  .post.gone { opacity: 0; transform: scale(.96); }
+  .phead { display: flex; align-items: center; gap: 10px; }
+  .avatar.sm { width: 40px; height: 40px; font-size: 18px; }
+  .phead .pt { font-weight: 700; font-size: 16px; color: var(--ink); text-decoration: none; }
+  .phead .pm { color: var(--muted); font-size: 13px; }
+  .post textarea { overflow: hidden; font-size: 20px; margin: 10px 0 6px; border-color: transparent; background: transparent; padding: 4px 2px; resize: none; }
+  .post textarea:focus { border-color: var(--line); background: #fff; outline: none; }
+  .post .ptext { font-size: 20px; margin: 10px 0 6px; }
+  .post .pname { font-size: 28px; margin: 10px 0 2px; }
+  .post select.cyc { width: auto; font-size: 14px; padding: 4px 8px; border-radius: 999px; background: var(--bg); border: none; color: var(--muted); }
+  .pinfo { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0 8px; border-bottom: 1px solid var(--gray); }
+  .pbar { display: flex; border-bottom: 1px solid var(--gray); }
+  .pbar:last-child { border-bottom: none; }
+  .pa { flex: 1; border: none; background: none; padding: 10px 4px; font-size: 15px; font-weight: 600; color: var(--muted); border-radius: 6px; cursor: pointer; font-family: inherit; white-space: nowrap; }
+  .pa, .pa.less, .pa.more, .pa.del { background: none; }
+  .pa.less { color: var(--muted); } .pa.more { color: var(--brand-dark); }
+  .pa:active { background: var(--gray); }
+  .pa.done { color: var(--brand); }
+  .pa.del { color: var(--muted); }
+  .pa.del.armed { color: #fff; background: var(--danger); }
+  .post label.pubsw { margin: 0; font-size: 13px; }
   .badge { display: inline-block; background: var(--brand-soft); color: var(--brand-dark); border-radius: 6px; padding: 3px 10px; font-weight: 600; font-size: 14px; }
   textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: 22px; line-height: 1.5; font-family: inherit; resize: vertical; margin: 12px 0; }
   select, input[type=text] { width: 100%; font-size: 17px; padding: 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); font-family: inherit; }
@@ -416,7 +432,6 @@ async function loadPerson() {
 
 function renderPerson() {
   document.title = 'Prayerbook・' + (groupName ? '👥 ' + groupName : personName);
-  setSwipeNav(null);
   app.innerHTML = (shareToken ? '' : '<a class="back" href="person.html">← 名單</a>')
     + (groupName
       ? '<h1>👥 為「' + esc(groupName) + '」禱告</h1>'
@@ -424,7 +439,7 @@ function renderPerson() {
         + '<br>今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項</div>'
       : '<div class="profile"><div class="avatar">' + esc(Array.from(personName)[0] || '🙏') + '</div><div style="min-width:0;flex:1">'
         + '<div class="nm">' + esc(personName) + '</div>'
-        + '<div class="sub">今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項'
+        + '<div class="sub"><span id="cntToday">今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項</span>'
         + (shareToken ? '' : '　<label class="switch" style="display:inline-flex"><input type="checkbox" id="sel"' + (selected ? ' checked' : '') + '> 進 all.html</label>'
           + '　<button class="btn" id="shareBtn" style="padding:4px 12px;font-size:14px">🔗 給本人的連結</button>')
         + '</div></div></div><div id="assignBox"></div><div id="shareBox"></div>')
@@ -460,27 +475,14 @@ function renderTabs() {
 
 // ===== 👥 為人禱告 =====
 function renderPeopleTab() {
-  setSwipeNav(null);
   const body = document.getElementById('body');
   if (!peopleLoaded) { body.innerHTML = '<div class="empty">載入中…</div>'; return; }
   let html = '<div class="sub" style="margin-bottom:8px">' + (peopleLeader ? '午餐會「' + esc(peopleLeader) + '」小組・' : '') + '今天 ' + duePeople.length + ' 位・共 ' + people.length + ' 位</div>';
   if (!duePeople.length) {
     html += '<div class="card"><div class="empty">' + (people.length ? '今天的名單都禱告完了 🙌' : '還沒有要禱告的人，從下面新增') + '</div></div>';
   } else {
-    ppos = ((ppos % duePeople.length) + duePeople.length) % duePeople.length;
-    const pp = duePeople[ppos];
-    html += '<div class="card">'
-      + '<span class="badge">第 ' + (ppos + 1) + ' 位 / 共 ' + duePeople.length + ' 位</span>'
-      + (pp.assigned ? ' <span class="badge" style="background:#3d4a5c">➡️ 指定代禱</span>' : '')
-      + '<div class="pname">' + esc(pp.name) + '</div>'
-      + (pp.note ? (pp.assigned ? '<div class="ptext" style="text-align:center;white-space:pre-line">' + esc(pp.note) + '</div>'
-        : '<div class="meta" style="text-align:center;margin-bottom:8px">' + esc(pp.note) + '</div>') : '')
-      + '<label class="small">週期</label>' + cycleSelectHtml(pp.cycle)
-      + '<div class="row"><button class="big less" id="pless">🔻 禱告更少</button><button class="big more" id="pmore">🔺 禱告更多</button></div>'
-      + '<div class="row"><button class="big complete" id="pdone">✅ 完成</button></div>'
-      + '<div class="row"><button class="big speak" id="pspeak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button></div>'
-      + (duePeople[ppos].assigned ? '' : publicToggleHtml('人', duePeople[ppos].label))
-      + '</div>';
+    html = (peopleLeader ? '<div class="sub" style="margin-bottom:6px">午餐會「' + esc(peopleLeader) + '」小組</div>' : '')
+      + feedBarHtml('今天 ' + duePeople.length + ' 位・共 ' + people.length + ' 位') + '<div class="feed"></div>';
   }
   html += '<div class="add"><input type="text" id="newPerson" placeholder="新增要禱告的人"><button class="btn" id="addPersonBtn">＋ 新增</button></div>'
     + '<details class="plist"><summary>📋 全部名單（' + people.length + ' 位）</summary><div id="plst"></div></details>'
@@ -488,18 +490,22 @@ function renderPeopleTab() {
   body.innerHTML = html;
   bindAddPerson();
   if (duePeople.length) {
-    const pp = duePeople[ppos];
-    if (!pp.assigned) bindPublicToggle(body, '人', pp.label);
-    document.getElementById('cycle').addEventListener('change', e => changePersonCycle(pp, e.target.value));
-    document.getElementById('pdone').addEventListener('click', () => completePerson(pp));
-    document.getElementById('pless').addEventListener('click', () => shiftAndComplete(pp, +1, true));
-    document.getElementById('pmore').addEventListener('click', () => shiftAndComplete(pp, -1, true));
-    if (duePeople.length > 1) setSwipeNav(() => { ppos++; renderPeopleTab(); }, () => { ppos--; renderPeopleTab(); }, dir => {
-      const n = duePeople.length, i = ((ppos + dir) % n + n) % n, x = duePeople[i];
-      return '<span class="badge">第 ' + (i + 1) + ' 位 / 共 ' + n + ' 位</span><div class="pname">' + esc(x.name) + '</div>'
-        + (x.note ? '<div class="meta" style="text-align:center;white-space:pre-line">' + esc(x.note) + '</div>' : '');
+    const feed = body.querySelector('.feed');
+    duePeople.forEach(pp => {
+      const el = postCard(pp, {
+        avatar: pp.name, title: pp.name,
+        meta: pp.assigned ? '➡️ 指定代禱' : '👥 為人禱告' + (pp.note ? '・' + esc(pp.note) : ''),
+        content: pp.assigned && pp.note ? '<div class="ptext">' + esc(pp.note) + '</div>' : '',
+        pub: pp.assigned ? null : ['人', pp.label]
+      });
+      if (!pp.assigned) bindPublicToggle(el, '人', pp.label);
+      el.querySelector('.cyc').addEventListener('change', e => changePersonCycle(pp, e.target.value));
+      el.querySelector('.done').addEventListener('click', () => completePerson(pp));
+      el.querySelector('.less').addEventListener('click', () => shiftAndComplete(pp, +1, true));
+      el.querySelector('.more').addEventListener('click', () => shiftAndComplete(pp, -1, true));
+      feed.appendChild(el);
     });
-    document.getElementById('pspeak').addEventListener('click', () => speaking ? stopSpeak(true) : startSpeak());
+    bindFeed(body, () => duePeople);
   }
   const lst = document.getElementById('plst');
   people.forEach(x => {
@@ -543,41 +549,33 @@ function bindAddPerson() {
 // ===== 📢 公禱 =====
 function publicTitleOf(x) { return x.kind === '人' ? x.name : x.text; }
 function renderPublicTab() {
-  setSwipeNav(null);
   const body = document.getElementById('body');
   if (!publicLoaded) { body.innerHTML = '<div class="empty">載入中…</div>'; return; }
   let html = '<div class="sub" style="margin-bottom:8px">大家勾了「📢 公禱」的禱告・今天 ' + duePublic.length + ' 項・共 ' + publicItems.length + ' 項</div>';
   if (!duePublic.length) {
     html += '<div class="card"><div class="empty">' + (publicItems.length ? '今天的公禱都禱告完了 🙌' : '還沒有公禱。在「🙏 多方禱告」或「👥 為人禱告」的卡片勾「📢 公禱」，就會出現在每個人這裡') + '</div></div>';
   } else {
-    qpos = ((qpos % duePublic.length) + duePublic.length) % duePublic.length;
-    const q = duePublic[qpos];
-    html += '<div class="card">'
-      + '<span class="badge">第 ' + (qpos + 1) + ' 項 / 共 ' + duePublic.length + ' 項</span>'
-      + ' <span class="badge" style="background:#3d4a5c">來自 ' + esc(q.owner) + (q.kind === '人' ? '・為人禱告' : '') + '</span>'
-      + (q.kind === '人'
-        ? '<div class="pname">' + esc(q.name) + '</div>' + (q.note ? '<div class="meta" style="text-align:center;margin-bottom:8px">' + esc(q.note) + '</div>' : '')
-        : '<div class="ptext">' + esc(q.text) + '</div>')
-      + '<label class="small">週期</label>' + cycleSelectHtml(q.cycle)
-      + '<div class="row"><button class="big less" id="qless">🔻 禱告更少</button><button class="big more" id="qmore">🔺 禱告更多</button></div>'
-      + '<div class="row"><button class="big complete" id="qdone">✅ 完成</button></div>'
-      + '<div class="row"><button class="big speak" id="qspeak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button></div>'
-      + '</div>';
+    html = feedBarHtml('今天 ' + duePublic.length + ' 項・共 ' + publicItems.length + ' 項') + '<div class="feed"></div>';
   }
   html += '<details class="plist"><summary>📋 全部公禱（' + publicItems.length + ' 項）</summary><div id="qlst"></div></details>';
   body.innerHTML = html;
   if (duePublic.length) {
-    const q = duePublic[qpos];
-    document.getElementById('cycle').addEventListener('change', e => changePublicCycle(q, e.target.value));
-    document.getElementById('qdone').addEventListener('click', () => completePublic(q));
-    document.getElementById('qless').addEventListener('click', () => shiftAndComplete(q, +1, 'public'));
-    document.getElementById('qmore').addEventListener('click', () => shiftAndComplete(q, -1, 'public'));
-    if (duePublic.length > 1) setSwipeNav(() => { qpos++; renderPublicTab(); }, () => { qpos--; renderPublicTab(); }, dir => {
-      const n = duePublic.length, i = ((qpos + dir) % n + n) % n, x = duePublic[i];
-      return '<span class="badge">第 ' + (i + 1) + ' 項 / 共 ' + n + ' 項</span> <span class="badge">來自 ' + esc(x.owner) + '</span>'
-        + (x.kind === '人' ? '<div class="pname">' + esc(x.name) + '</div>' : '<div class="ptext">' + esc(x.text) + '</div>');
+    const feed = body.querySelector('.feed');
+    duePublic.forEach(q => {
+      const el = postCard(q, {
+        avatar: q.owner, title: q.owner,
+        meta: '📢 公禱' + (q.kind === '人' ? '・為人禱告' : ''),
+        content: q.kind === '人'
+          ? '<div class="pname">' + esc(q.name) + '</div>' + (q.note ? '<div class="meta" style="margin-bottom:6px">' + esc(q.note) + '</div>' : '')
+          : '<div class="ptext">' + esc(q.text) + '</div>'
+      });
+      el.querySelector('.cyc').addEventListener('change', e => changePublicCycle(q, e.target.value));
+      el.querySelector('.done').addEventListener('click', () => completePublic(q));
+      el.querySelector('.less').addEventListener('click', () => shiftAndComplete(q, +1, 'public'));
+      el.querySelector('.more').addEventListener('click', () => shiftAndComplete(q, -1, 'public'));
+      feed.appendChild(el);
     });
-    document.getElementById('qspeak').addEventListener('click', () => speaking ? stopSpeak(true) : startSpeak());
+    bindFeed(body, () => duePublic);
   }
   const lst = document.getElementById('qlst');
   publicItems.forEach(x => {
@@ -593,10 +591,9 @@ function completePublic(q) {
   duePublic = duePublic.filter(x => x !== q);
   q.due = false;
   showStatus('完成中…');
-  renderTabs();
-  renderPublicTab();
+  if (tab === 'public') dropCard(q, renderPublicTab); else renderTabs();
   return write({ action: 'completePublicPrayer', name: personName, id: q.id })
-    .then(d => { q.nextDate = d.newDate || ''; showStatus('已完成，下次 ' + (d.newDate || '')); if (tab === 'public' && !speaking) renderPublicTab(); })
+    .then(d => { q.nextDate = d.newDate || ''; showStatus('已完成，下次 ' + (d.newDate || '')); })
     .catch(e => { q.due = true; duePublic.push(q); showStatus('完成失敗：' + e.message, true); renderTabs(); if (tab === 'public') renderPublicTab(); });
 }
 
@@ -613,11 +610,10 @@ function completePerson(pp) {
   duePeople = duePeople.filter(x => x !== pp);
   pp.due = false;
   showStatus('完成中…');
-  renderTabs();
-  renderPeopleTab();
+  if (tab === 'people') dropCard(pp, renderPeopleTab); else renderTabs();
   return write(pp.assigned ? { action: 'completePublicPrayer', name: personName, id: pp.id }
     : { action: 'completePrayPerson', name: personName, label: pp.label })
-    .then(d => { pp.nextDate = d.newDate || ''; showStatus('已完成，下次 ' + (d.newDate || '')); if (tab === 'people' && !speaking) renderPeopleTab(); })
+    .then(d => { pp.nextDate = d.newDate || ''; showStatus('已完成，下次 ' + (d.newDate || '')); })
     .catch(e => { pp.due = true; duePeople.push(pp); showStatus('完成失敗：' + e.message, true); renderTabs(); if (tab === 'people') renderPeopleTab(); });
 }
 
@@ -669,131 +665,71 @@ function showShareLink(reset) {
     .catch(e => { box.innerHTML = ''; showStatus('產生連結失敗：' + e.message, true); });
 }
 
-// ===== 上滑／下滑換卡片（2026-12-19，取代「上一項／下一項」按鈕）=====
-// 上滑＝下一張、下滑＝上一張。卡片比螢幕高時，要先捲到底（上滑）或捲到頂（下滑）再滑一次才換，不跟捲動搶。
-// 從文字框、選單、輸入框開始的滑動不算；電腦可用鍵盤 ↑↓。
-// 連續感（2026-12-19）：手指拖著卡片走，下一張（或上一張）的預覽卡從下面（上面）跟著滑進來；放開超過門檻或快速一甩就換，不夠就彈回。
-let swipeNav = null;
-function setSwipeNav(next, prev, peek) {
-  swipeNav = next ? { next, prev, peek } : null;
-  const card = document.querySelector('#body .card:not(.ghost)');
-  const old = document.querySelector('#body .swipehint');
-  if (old) old.remove();
-  if (swipeNav && card) card.insertAdjacentHTML('afterend', '<div class="swipehint">⇅ 上滑看下一張・下滑回上一張</div>');
+// ===== 動態牆（2026-12-19）=====
+// 使用者要 Facebook 那種「連續感」：不是一張一張翻，而是卡片一張接一張往下排、手指直接捲。
+// 每張卡片自己有完成／更多／更少／週期／朗讀；完成的卡片淡出收起，下面的自動往上補。
+// 朗讀從某張開始一路往下唸，唸到哪張就框起來、捲到畫面中間。
+function postCard(x, o) {
+  // o: { avatar, title, titleHref, meta, content, del, pub:[kind,text] }
+  const el = document.createElement('div');
+  el.className = 'card post' + (speaking && speakingItem === x ? ' reading' : '');
+  el.innerHTML = '<div class="phead"><div class="avatar sm">' + esc(Array.from(o.avatar || '🙏')[0]) + '</div><div style="min-width:0">'
+    + (o.titleHref ? '<a class="pt" href="' + o.titleHref + '">' + esc(o.title) + '</a>' : '<div class="pt">' + esc(o.title) + '</div>')
+    + '<div class="pm">' + o.meta + '</div></div></div>'
+    + o.content
+    + '<div class="pinfo">' + cycleSelectHtml(x.cycle) + (o.pub ? publicToggleHtml(o.pub[0], o.pub[1]).replace('（大家的自禱頁都會出現）', '') : '') + '</div>'
+    + '<div class="pbar"><button class="pa less">🔻 更少</button><button class="pa done">✅ 完成</button><button class="pa more">🔺 更多</button></div>'
+    + '<div class="pbar"><button class="pa speak1">🔊 從這裡朗讀</button>' + (o.del ? '<button class="pa del">🗑 刪除</button>' : '') + '</div>';
+  x._el = el;
+  return el;
 }
-function swipeGo(dir, fromDrag) {
-  if (!swipeNav) return;
-  stopSpeak();
-  (dir > 0 ? swipeNav.next : swipeNav.prev)();
-  const card = document.querySelector('#body .card');
-  if (card) card.classList.add(fromDrag ? 'settle' : (dir > 0 ? 'in-up' : 'in-down'));
+// 完成／刪除：卡片淡出收起，不整頁重畫（捲動位置不會跳）；這個分頁清單空了才重畫
+function dropCard(x, rerender) {
+  const el = x && x._el;
+  renderTabs();
+  updateCounts();
+  if (!el || !el.isConnected) { rerender(); return; }
+  el.style.height = el.offsetHeight + 'px';
+  el.classList.add('gone');
+  requestAnimationFrame(() => { el.style.transition = 'opacity .25s, transform .25s, height .3s .1s, margin .3s .1s, padding .3s .1s'; el.style.height = '0px'; el.style.margin = '0'; el.style.paddingTop = el.style.paddingBottom = '0'; el.style.overflow = 'hidden'; });
+  setTimeout(() => { el.remove(); if (!document.querySelector('#body .post')) rerender(); else updateFeedBar(); }, 420);
 }
-const SWIPE_GAP = 12;
-let drag = null; // { x, y, t, atTop, atBottom, dir, card, ghost, dy, lastY, lastT, v }
-function dragEls() {
-  const body = document.getElementById('body');
-  return { body, card: body && body.querySelector('.card:not(.ghost)') };
+function feedBarHtml(text) {
+  return '<div class="feedbar"><span class="fcount">' + text + '</span><button class="btn speakall">' + (speaking ? '⏹ 停止朗讀' : '🔊 從頭朗讀') + '</button></div>';
 }
-function makeGhost(d) {
-  const { body, card } = dragEls();
-  if (!card || !swipeNav || !swipeNav.peek) return null;
-  const g = document.createElement('div');
-  g.className = 'card ghost';
-  g.innerHTML = swipeNav.peek(d.dir);
-  g.style.top = card.offsetTop + 'px';
-  g.style.height = card.offsetHeight + 'px';
-  g.style.transform = 'translateY(' + (d.dir > 0 ? card.offsetHeight + SWIPE_GAP : -(card.offsetHeight + SWIPE_GAP)) + 'px)';
-  body.appendChild(g);
-  return g;
+function updateFeedBar() {
+  const c = document.querySelector('#body .fcount');
+  if (!c) return;
+  if (tab === 'today') c.textContent = todayCountText();
+  else if (tab === 'people') c.textContent = '今天 ' + duePeople.length + ' 位・共 ' + people.length + ' 位';
+  else if (tab === 'public') c.textContent = '今天 ' + duePublic.length + ' 項・共 ' + publicItems.length + ' 項';
 }
-function placeDrag(d, dy, animate) {
-  const h = d.card.offsetHeight + SWIPE_GAP;
-  const tr = animate ? 'transform .26s cubic-bezier(.2,.8,.2,1), opacity .26s' : 'none';
-  d.card.style.transition = tr;
-  d.card.style.transform = 'translateY(' + dy + 'px)';
-  d.card.style.opacity = String(Math.max(0.35, 1 - Math.abs(dy) / (h * 1.6)));
-  if (d.ghost) {
-    d.ghost.style.transition = tr;
-    d.ghost.style.transform = 'translateY(' + ((d.dir > 0 ? h : -h) + dy) + 'px)';
-  }
+function todayCountText() {
+  return '這次 ' + batch.length + ' 項' + (dueItems.length > batch.length ? '（今天還有 ' + (dueItems.length - batch.length) + ' 項）' : '');
 }
-function endDrag(d) {
-  const body = document.getElementById('body');
-  if (body) body.classList.remove('dragging');
-  if (d.ghost) d.ghost.remove();
-  d.card.style.transition = d.card.style.transform = d.card.style.opacity = '';
+function updateCounts() {
+  const c = document.getElementById('cntToday');
+  if (c) c.textContent = '今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項';
 }
-document.addEventListener('touchstart', e => {
-  drag = null;
-  if (!swipeNav || e.touches.length !== 1) return;
-  const t = e.target;
-  // 卡片的文字框沒在打字、內容也不用捲動時，在上面滑一樣換卡片
-  const ta = t.closest && t.closest('textarea');
-  if (ta && (document.activeElement === ta || ta.scrollHeight > ta.clientHeight + 2)) return;
-  if (t.closest && t.closest('input, select, details, .tabs')) return;
-  const se = document.scrollingElement || document.documentElement;
-  drag = {
-    x: e.touches[0].clientX, y: e.touches[0].clientY, lastY: e.touches[0].clientY, lastT: Date.now(), v: 0,
-    atTop: se.scrollTop <= 1,
-    atBottom: se.scrollTop + window.innerHeight >= se.scrollHeight - 2,
-    dir: 0, dy: 0
-  };
-}, { passive: true });
-document.addEventListener('touchmove', e => {
-  const d = drag;
-  if (!d || !swipeNav) return;
-  const y = e.touches[0].clientY;
-  const dx = e.touches[0].clientX - d.x;
-  const dy = y - d.y;
-  if (!d.dir) {
-    if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
-    if (Math.abs(dy) < Math.abs(dx) * 1.2) { drag = null; return; }
-    const dir = dy < 0 ? 1 : -1;
-    if ((dir > 0 && !d.atBottom) || (dir < 0 && !d.atTop)) { drag = null; return; } // 讓頁面照常捲動
-    const { body, card } = dragEls();
-    if (!card) { drag = null; return; }
-    d.dir = dir; d.card = card;
-    body.classList.add('dragging');
-    d.ghost = makeGhost(d);
-  }
-  e.preventDefault();
-  // 往反方向拉回去時不超過原位太多
-  d.dy = d.dir > 0 ? Math.min(dy, 30) : Math.max(dy, -30);
-  const now = Date.now();
-  d.v = (y - d.lastY) / Math.max(1, now - d.lastT);
-  d.lastY = y; d.lastT = now;
-  placeDrag(d, d.dy, false);
-}, { passive: false });
-function finishDrag() {
-  const d = drag;
-  drag = null;
-  if (!d || !d.dir || !d.card) return;
-  const h = d.card.offsetHeight + SWIPE_GAP;
-  const dist = -d.dy * d.dir;          // 往換卡方向拖了多遠
-  const fling = -d.v * d.dir;          // 往換卡方向的速度（px/ms）
-  if (dist > Math.min(120, h * 0.25) || (fling > 0.35 && dist > 25)) {
-    placeDrag(d, d.dir > 0 ? -h : h, true);
-    setTimeout(() => { endDrag(d); swipeGo(d.dir, true); }, 230);
-  } else {
-    placeDrag(d, 0, true);
-    setTimeout(() => endDrag(d), 260);
-  }
+function bindFeed(body, list) {
+  const all = body.querySelector('.speakall');
+  if (all) all.addEventListener('click', () => speaking ? stopSpeak(true) : startSpeak(0));
+  body.querySelectorAll('.post').forEach(el => {
+    const b = el.querySelector('.speak1');
+    if (b) b.addEventListener('click', () => {
+      const L = list(), i = L.findIndex(x => x._el === el);
+      stopSpeak(true);
+      startSpeak(Math.max(0, i));
+    });
+  });
 }
-document.addEventListener('touchend', finishDrag, { passive: true });
-document.addEventListener('touchcancel', finishDrag, { passive: true });
-document.addEventListener('keydown', e => {
-  if (!swipeNav || /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '')) return;
-  if (e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); swipeGo(1); }
-  else if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); swipeGo(-1); }
-});
 
 function cycleSelectHtml(value) {
-  return '<select id="cycle">' + (CYCLES.indexOf(value) === -1 ? '<option value="">選擇週期</option>' : '')
+  return '<select class="cyc">' + (CYCLES.indexOf(value) === -1 ? '<option value="">選擇週期</option>' : '')
     + CYCLES.map(c => '<option' + (c === value ? ' selected' : '') + '>' + c + '</option>').join('') + '</select>';
 }
 
 function renderCard() {
-  setSwipeNav(null);
   const body = document.getElementById('body');
   if (!batch.length) {
     const left = dueItems.length;
@@ -806,37 +742,35 @@ function renderCard() {
     bindAdd();
     return;
   }
-  pos = ((pos % batch.length) + batch.length) % batch.length;
-  const it = batch[pos];
-  body.innerHTML = '<div class="card">'
-    + '<span class="badge">第 ' + (pos + 1) + ' 項 / 這次 ' + batch.length + ' 項</span>'
-    + (dueItems.length > batch.length ? ' <span style="color:var(--muted);font-size:14px">（今天還有 ' + (dueItems.length - batch.length) + ' 項）</span>' : '')
-    + (groupName ? ' <a class="badge" style="background:#3d4a5c;text-decoration:none" href="?name=' + encodeURIComponent(it.name) + '">' + esc(it.name) + '</a>' : '')
-    + '<textarea id="text" rows="3">' + esc(it.text) + '</textarea>'
-    + '<label class="small">週期</label>' + cycleSelectHtml(it.cycle)
-    + '<div class="row"><button class="big less" id="less">🔻 禱告更少</button><button class="big more" id="more">🔺 禱告更多</button></div>'
-    + '<div class="row"><button class="big complete" id="done">✅ 完成</button></div>'
-    + '<div class="row"><button class="big speak" id="speak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button><button class="big del" id="del">🗑 刪除</button></div>'
-    + publicToggleHtml('事項', it.text)
-    + '</div>' + addBoxHtml();
-  bindAdd();
-  bindPublicToggle(body, '事項', it.text);
-  bindTextEdit(it, document.getElementById('text'));
-  document.getElementById('cycle').addEventListener('change', e => changeCycle(it, e.target.value));
-  document.getElementById('done').addEventListener('click', () => complete(it));
-  document.getElementById('less').addEventListener('click', () => shiftAndComplete(it, +1, false));
-  document.getElementById('more').addEventListener('click', () => shiftAndComplete(it, -1, false));
-  if (batch.length > 1) setSwipeNav(() => { pos++; renderCard(); }, () => { pos--; renderCard(); }, dir => {
-    const n = batch.length, i = ((pos + dir) % n + n) % n;
-    return '<span class="badge">第 ' + (i + 1) + ' 項 / 這次 ' + n + ' 項</span>'
-      + '<div style="border:1px solid var(--line);border-radius:8px;padding:12px;font-size:22px;line-height:1.5;margin:12px 0;white-space:pre-wrap">' + esc(batch[i].text) + '</div>';
+  body.innerHTML = feedBarHtml(todayCountText()) + '<div class="feed"></div>' + addBoxHtml();
+  const feed = body.querySelector('.feed');
+  batch.forEach((it, i) => {
+    const who = groupName ? it.name : personName;
+    const el = postCard(it, {
+      avatar: who, title: who, titleHref: groupName ? '?name=' + encodeURIComponent(it.name) : '',
+      meta: '🙏 多方禱告・第 ' + (i + 1) + ' 項',
+      content: '<textarea rows="1">' + esc(it.text) + '</textarea>',
+      del: true, pub: ['事項', it.text]
+    });
+    const ta = el.querySelector('textarea');
+    const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
+    ta.addEventListener('input', fit);
+    bindTextEdit(it, ta);
+    bindPublicToggle(el, '事項', it.text);
+    el.querySelector('.cyc').addEventListener('change', e => changeCycle(it, e.target.value));
+    el.querySelector('.done').addEventListener('click', () => complete(it));
+    el.querySelector('.less').addEventListener('click', () => shiftAndComplete(it, +1, false));
+    el.querySelector('.more').addEventListener('click', () => shiftAndComplete(it, -1, false));
+    bindDelete(el.querySelector('.del'), it);
+    feed.appendChild(el);
+    fit();
+    requestAnimationFrame(fit);
   });
-  document.getElementById('speak').addEventListener('click', () => speaking ? stopSpeak(true) : startSpeak());
-  bindDelete(document.getElementById('del'), it);
+  bindAdd();
+  bindFeed(body, () => batch);
 }
 
 function renderList() {
-  setSwipeNav(null);
   const body = document.getElementById('body');
   body.innerHTML = '<div id="lst"></div>' + addBoxHtml();
   bindAdd();
@@ -924,7 +858,7 @@ function complete(it) {
   it.due = false;
   items.push(it);
   showStatus('完成中…');
-  renderPerson();
+  if (tab === 'today') dropCard(it, renderCard); else renderPerson();
   return write({ action: 'completeNoteItem', name: it.name, text: it.text })
     .then(d => { it.nextDate = d.newDate || ''; it.lastDate = '今天'; showStatus('已完成，下次 ' + (d.newDate || '')); if (tab === 'all') renderList(); })
     .catch(e => { removeLocal(it); it.due = true; items.push(it); dueItems.push(it); batch.push(it); showStatus('完成失敗：' + e.message, true); renderPerson(); });
@@ -943,9 +877,9 @@ function bindDelete(btn, it) {
       return;
     }
     clearTimeout(timer);
-    stopSpeak();
+    if (speakingItem === it) stopSpeak(true);
     removeLocal(it);
-    renderPerson();
+    if (tab === 'today') dropCard(it, renderCard); else renderPerson();
     write({ action: 'deleteNoteItem', name: it.name, text: it.text })
       .then(() => showStatus('已刪除'))
       .catch(e => { items.push(it); if (it.due) { dueItems.push(it); batch.push(it); } showStatus('刪除失敗：' + e.message, true); renderPerson(); });
@@ -962,14 +896,25 @@ let ttsFailCount = 0;
 let currentAudio = null;
 const ttsCache = {};        // 文字 → Promise<objectURL>
 
-function stopSpeak(rerender) {
+let speakingItem = null;
+function markReading(x) {
+  speakingItem = x;
+  document.querySelectorAll('#body .post.reading').forEach(el => el.classList.remove('reading'));
+  if (x && x._el && x._el.isConnected) {
+    x._el.classList.add('reading');
+    x._el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+function updateSpeakButtons() {
+  document.querySelectorAll('#body .speakall').forEach(b => { b.textContent = speaking ? '⏹ 停止朗讀' : '🔊 從頭朗讀'; });
+}
+function stopSpeak() {
   if (!speaking) return;
   speaking = false;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   if (currentAudio) { try { currentAudio.pause(); } catch (e) {} currentAudio = null; }
-  if (rerender && tab === 'today') renderCard();
-  if (rerender && tab === 'people') renderPeopleTab();
-  if (rerender && tab === 'public') renderPublicTab();
+  markReading(null);
+  updateSpeakButtons();
 }
 
 function fetchTtsUrl(text) {
@@ -1056,31 +1001,28 @@ function speakContentOf(it) {
   return (groupName ? it.name + '。' : '') + it.text + '。' + (it.cycle || '');
 }
 
-async function startSpeak() {
-  // 🙏 多方禱告（這一輪抽出的）／👥 為人禱告 共用：list() 拿目前分頁的清單，idx 是那個分頁的位置
+// 從動態牆第 start 張開始一路往下唸（每張三遍），唸到哪張就框起來捲到中間；唸完最後一張就停。
+// 唸的途中完成／刪除的卡片會跳過。
+async function startSpeak(start) {
   const mode = tab === 'people' || tab === 'public' ? tab : 'today';
   const list = () => mode === 'people' ? duePeople : mode === 'public' ? duePublic : batch;
-  const getPos = () => mode === 'people' ? ppos : mode === 'public' ? qpos : pos;
-  const rerender = () => { if (tab === mode) (mode === 'people' ? renderPeopleTab : mode === 'public' ? renderPublicTab : renderCard)(); };
-  if (!list().length) return;
+  const queue = list().slice(start || 0);
+  if (!queue.length) return;
   speaking = true;
-  rerender();
-  let left = list().length; // 唸完一輪就停
-  while (speaking && list().length && left-- > 0) {
-    const L = list();
-    const it = L[getPos() % L.length];
+  updateSpeakButtons();
+  for (let k = 0; k < queue.length && speaking; k++) {
+    const it = queue[k];
+    if (list().indexOf(it) === -1) continue;
+    markReading(it);
     const content = speakContentOf(it);
-    const next = L[(getPos() + 1) % L.length];
-    if (!ttsBroken && next && next !== it) fetchTtsUrl(speakContentOf(next)).catch(() => {}); // 預抓下一項
-    for (let n = 1; n <= 3 && speaking; n++) {
+    const next = queue.slice(k + 1).find(x => list().indexOf(x) !== -1);
+    if (!ttsBroken && next) fetchTtsUrl(speakContentOf(next)).catch(() => {}); // 預抓下一項
+    for (let n = 1; n <= 3 && speaking && list().indexOf(it) !== -1; n++) {
       await speakText(String(n));
       if (speaking) await speakText(content);
     }
-    if (!speaking) break;
-    if (mode === 'people') ppos++; else if (mode === 'public') qpos++; else pos++;
-    rerender();
   }
-  stopSpeak(true);
+  stopSpeak();
 }
 
 if (shareToken) loadPerson();
