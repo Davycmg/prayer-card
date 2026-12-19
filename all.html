@@ -298,6 +298,31 @@
   }
   input:checked + .slider { background-color: var(--main-primary); }
   input:checked + .slider:before { transform: translateX(20px); }
+  /* 🧺 批次禱告（2026-12-19）：多方／習慣一次三項 */
+  .batch-panel {
+    width: 100%; max-width: 480px; background: white; border-radius: 16px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.08); padding: 12px 14px; margin-top: 12px;
+  }
+  .batch-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 13px; color: var(--text-sub); font-weight: bold; }
+  .batch-item { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
+  .batch-item.current { border-color: var(--main-primary); background: var(--main-primary-light); }
+  .batch-item.done { opacity: 0.5; }
+  .batch-item-text { font-size: 16px; line-height: 1.45; cursor: pointer; white-space: pre-wrap; word-break: break-word; max-height: 4.4em; overflow: hidden; }
+  .batch-item-meta { font-size: 11px; color: var(--text-sub); margin-top: 2px; }
+  .batch-item-ctrl, .batch-all, .batch-nav { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
+  .batch-all, .batch-nav { margin-top: 10px; }
+  .batch-panel select {
+    flex: 1; min-width: 0; padding: 7px 6px; border-radius: 8px; border: 1px solid var(--border-strong);
+    font-size: 13px; background: var(--main-primary-light);
+  }
+  .batch-panel button {
+    padding: 8px 12px; border-radius: 8px; border: none; background: var(--teal); color: white;
+    font-size: 13px; font-weight: bold; white-space: nowrap; cursor: pointer;
+  }
+  .batch-panel button.armed { background: #f5b400; color: #3a2a00; }
+  .batch-nav button { flex: 1; background: var(--main-primary); }
+  .batch-nav button.prev { background: var(--main-primary-light); color: var(--main-primary-light-text); }
+  .batch-done-label { font-size: 13px; color: var(--teal); font-weight: bold; }
   .loading-overlay {
     position: fixed; inset: 0; background: rgba(255,255,255,0.7);
     display: none; align-items: center; justify-content: center;
@@ -325,6 +350,8 @@
   <button type="button" data-source="bible">📖 經文</button>
   <button type="button" data-source="highlight">⭐ Highlight</button>
 </div>
+
+<div class="batch-panel" id="batchPanel" style="display:none;"></div>
 
 <div class="card">
   <span class="habit-when" id="habitWhen" style="display:none;"></span>
@@ -462,6 +489,14 @@
   <span>🎤 朗讀時聽語音指令（更多／更少／完成／下一項／安祺／停止／完整，以及週期：兩天…十年）</span>
 </div>
 <div class="toggle-row" id="voiceCmdHeard" style="display:none; margin-top:4px;"></div>
+
+<div class="toggle-row">
+  <label class="switch">
+    <input type="checkbox" id="batchModeToggle" checked>
+    <span class="slider"></span>
+  </label>
+  <span>🧺 批次禱告（只選「多方」或「習慣」時，一次三項）</span>
+</div>
 
 <div class="toggle-row" id="randomOrderRow">
   <label class="switch">
@@ -617,7 +652,9 @@ const SOURCE_CONFIG = {
     },
     tag: { show: false },
     note: { editable: false },
-    complete: null, // 每天重複的行程沒有「完成」概念
+    // 2026-12-19 批次禱告要能「完成」習慣：日曆行程本身不動，只是今天先不看（記在這台裝置 localStorage
+    // allHtml_habitDone，隔天又出現）。連禱（非純朗讀）唸完也會這樣標記。
+    complete: (item) => { markHabitDoneToday(item); return Promise.resolve(); },
     delete: {
       show: true,
       confirmText: '⚠️ 這會直接刪除 Google 日曆裡的這個行程，無法復原，確定要刪除嗎？',
@@ -760,6 +797,22 @@ function markHighlightDoneToday(item) {
   const k = highlightDoneKeyOf(item);
   if (keys.indexOf(k) === -1) keys.push(k);
   try { localStorage.setItem(HIGHLIGHT_DONE_KEY, JSON.stringify({ date: highlightTodayKey(), keys })); } catch (e) {}
+}
+// 🔁 習慣「完成」＝今天先不看（2026-12-19，同 Highlight，只記這台裝置）
+const HABIT_DONE_KEY = 'allHtml_habitDone';
+function loadHabitDone() {
+  try {
+    const d = JSON.parse(localStorage.getItem(HABIT_DONE_KEY) || 'null');
+    if (d && d.date === highlightTodayKey() && Array.isArray(d.keys)) return d.keys;
+  } catch (e) {}
+  return [];
+}
+function habitDoneKeyOf(item) { return (item.calendarId || 'primary') + '|' + item.id; }
+function markHabitDoneToday(item) {
+  const keys = loadHabitDone();
+  const k = habitDoneKeyOf(item);
+  if (keys.indexOf(k) === -1) keys.push(k);
+  try { localStorage.setItem(HABIT_DONE_KEY, JSON.stringify({ date: highlightTodayKey(), keys })); } catch (e) {}
 }
 function loadHighlightEntries() {
   return apiCallWithRetry(MULTI_API_URL, { action: 'getHighlightEntries' }).then(d => {
@@ -1852,7 +1905,10 @@ function loadAll() {
   renderEmptyState();
   el.progress.textContent = '載入中...';
 
-  loadSource(generation, 'habit', '習慣', apiCallWithRetry(MULTI_API_URL, { action: 'getTodayCalendarEvents', withExtra: 'true' }));
+  loadSource(generation, 'habit', '習慣', apiCallWithRetry(MULTI_API_URL, { action: 'getTodayCalendarEvents', withExtra: 'true' }).then(d => {
+    const done = new Set(loadHabitDone()); // 今天已經「完成」（今天先不看）的習慣
+    return Object.assign({}, d, { items: (d.items || []).filter(it => !done.has(habitDoneKeyOf(Object.assign({ source: 'habit' }, it)))) });
+  }));
   // 網絡禱告後端回傳的是 {name, cycle, note}，沒有 text 欄位，這裡補上 text = name 才能跟其他來源共用同一套卡片渲染邏輯
   loadSource(generation, 'network', '網絡', apiCallWithRetry(NETWORK_API_URL, { action: 'getAllItems' }), (item) => { item.text = item.name || ''; });
   // 🌿 事項：row 是這個人的列號，事項本身用姓名＋文字對應，搬到 personRow，免得被當成列號類項目
@@ -2025,16 +2081,21 @@ function applyFilter() {
   lastWorkHoursState = workHours;
   viewItems = allItems.filter(it => activeSources.has(filterKeyOf(it)) && !isHiddenHTaskNow(it, workHours));
 
-  // 跟 index.html 一致：隨機排序開關對任何篩選都適用（多方禱告以外的來源沒有 CYCLE_MAP 週期格式，
-  // 「依週期排序」對它們等於維持原順序，不影響顯示，但開關本身不限來源都能用）
-  if (el.randomOrderToggle.checked) {
-    shuffleItems(viewItems);
+  if (isBatchModeActive()) {
+    // 🧺 批次禱告：三項一組排好（同週期優先、組與組之間不連續同週期、不重複的習慣最前面）
+    viewItems = buildBatchOrder(viewItems, el.randomOrderToggle.checked);
   } else {
-    sortItemsByCycleDesc(viewItems);
+    // 跟 index.html 一致：隨機排序開關對任何篩選都適用（多方禱告以外的來源沒有 CYCLE_MAP 週期格式，
+    // 「依週期排序」對它們等於維持原順序，不影響顯示，但開關本身不限來源都能用）
+    if (el.randomOrderToggle.checked) {
+      shuffleItems(viewItems);
+    } else {
+      sortItemsByCycleDesc(viewItems);
+    }
+    // 「習慣」裡過去的不重複行程一律排最前面，不管有沒有隨機排序（2026-12-03）；彼此之間維持上面排好的順序
+    const pastHabits = viewItems.filter(isPastOneOffHabit);
+    if (pastHabits.length) viewItems = pastHabits.concat(viewItems.filter(it => !isPastOneOffHabit(it)));
   }
-  // 「習慣」裡過去的不重複行程一律排最前面，不管有沒有隨機排序（2026-12-03）；彼此之間維持上面排好的順序
-  const pastHabits = viewItems.filter(isPastOneOffHabit);
-  if (pastHabits.length) viewItems = pastHabits.concat(viewItems.filter(it => !isPastOneOffHabit(it)));
 
   // 📖 經文（2026-12-04）：經文照章節順序，跟其他所選來源一項一項交錯（經文、其他、經文、其他…），
   // 朗讀／翻頁就是「一次經文、一次經文以外所選的標籤」；某一邊用完了，剩下的接在後面。
@@ -2266,6 +2327,7 @@ function renderFromView(pos) {
     document.getElementById('hlToCandBtn').style.display = item.kind === 'item' ? '' : 'none';
     document.getElementById('hlToItemBtn').style.display = item.kind === 'cand' ? '' : 'none';
   }
+  renderBatchPanel();
 }
 
 // 「習慣」項目標示：重複行程／過去／今天／未來（2026-11-11）。
@@ -2348,6 +2410,7 @@ function renderEmptyState() {
   el.noteItemPersonRow.style.display = 'none';
   el.highlightCandRow.style.display = 'none';
   el.networkDecideResult.style.display = 'none';
+  renderBatchPanel();
 }
 
 function updateFilterButtonsUI() {
@@ -3240,6 +3303,347 @@ function setCycleAndComplete(item, newCycle) {
       allItems.push(item);
       applyFilter();
     });
+}
+
+// ===== 🧺 批次禱告（2026-12-19）=====
+// 只選「🙏 多方」或「🔁 習慣」（或這兩個）時：清單排成三項一組，卡片上方的面板列出目前這一組三項，
+// 每項可以獨立改週期／完成，也可以整組改週期／整組完成；「下一組」一次跳三項。
+// 連續朗讀照 viewItems 的順序一項一項唸，所以就是一組三項唸完接下一組。
+// 分組規則：同一個來源＋同週期的先洗牌、三項一組；湊不滿三項的剩餘項目再合成混合組；
+// 組的順序隨機，但盡量不讓相鄰兩組是同一個週期。習慣：不重複的行程（過去的最前面）一律排在最前面。
+const BATCH_SIZE = 3;
+const BATCH_MODE_KEY = 'allHtml_batchMode';
+const BATCH_SOURCES = ['multi', 'habit'];
+var batchSnapshot = null; // { gid, items, done: Map(item → 顯示文字), shownAt }
+var batchGroupInfo = {};  // gid → { label }
+var batchAllArmed = false;
+var batchAllArmTimer = null;
+
+(function initBatchToggle() {
+  const t = document.getElementById('batchModeToggle');
+  t.checked = localStorage.getItem(BATCH_MODE_KEY) !== '0';
+  t.addEventListener('change', () => {
+    try { localStorage.setItem(BATCH_MODE_KEY, t.checked ? '1' : '0'); } catch (e) {}
+    stopSpeakingIfNeeded();
+    flushPendingSaveIfAny();
+    applyFilter();
+  });
+})();
+
+function isBatchModeActive() {
+  const t = document.getElementById('batchModeToggle');
+  return !!t && t.checked && activeSources.size > 0 && [...activeSources].every(s => BATCH_SOURCES.includes(s));
+}
+
+function batchCycleLabel(item) {
+  return item.source === 'multi' ? (speakableCycle(item.cycle) || '沒設週期') : (item.cycle || '沒設週期');
+}
+
+function buildBatchOrder(items, random) {
+  const shuffle = (arr) => {
+    if (random) {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+    }
+    return arr;
+  };
+  const chunk = (arr) => { const out = []; for (let i = 0; i < arr.length; i += BATCH_SIZE) out.push(arr.slice(i, i + BATCH_SIZE)); return out; };
+
+  // 1. 不重複的習慣最前面（過去的再更前面）
+  const isOneOff = it => it.source === 'habit' && !it.recurringEventId;
+  const oneOff = items.filter(isOneOff);
+  const front = shuffle(oneOff.filter(isPastOneOffHabit)).concat(shuffle(oneOff.filter(it => !isPastOneOffHabit(it))));
+  const frontGroups = chunk(front).map(g => ({ key: 'habit|oneoff', items: g, label: '不重複的習慣' }));
+
+  // 2. 其餘依「來源＋週期」分桶，桶內洗牌後三項一組
+  const buckets = new Map();
+  items.filter(it => !isOneOff(it)).forEach(it => {
+    const k = it.source + '|' + (it.cycle || '');
+    if (!buckets.has(k)) buckets.set(k, []);
+    buckets.get(k).push(it);
+  });
+  const groups = [];
+  const leftovers = [];
+  const cycleRank = it => {
+    const opts = (SOURCE_CONFIG[it.source].cycle.options) || [];
+    const i = opts.indexOf(it.cycle);
+    return i === -1 ? 999 : i;
+  };
+  buckets.forEach((list, k) => {
+    if (!random) list.sort((a, b) => cycleRank(b) - cycleRank(a));
+    shuffle(list);
+    const full = Math.floor(list.length / BATCH_SIZE) * BATCH_SIZE;
+    chunk(list.slice(0, full)).forEach(g => groups.push({ key: k, items: g, label: batchCycleLabel(g[0]) }));
+    leftovers.push(...list.slice(full));
+  });
+  // 3. 湊不滿三項的：週期相近的排在一起再三項一組
+  leftovers.sort((a, b) => (a.source === b.source ? 0 : a.source < b.source ? -1 : 1) || cycleRank(a) - cycleRank(b));
+  chunk(leftovers).forEach((g, i) => {
+    const sameKey = g.every(it => it.source === g[0].source && (it.cycle || '') === (g[0].cycle || ''));
+    groups.push(sameKey
+      ? { key: g[0].source + '|' + (g[0].cycle || ''), items: g, label: batchCycleLabel(g[0]) }
+      : { key: 'mix|' + i, items: g, label: '混合週期' });
+  });
+
+  // 4. 排組的順序：隨機，但相鄰兩組不同週期（某個週期多到不得不連續時才連續）
+  const byKey = new Map();
+  shuffle(groups).forEach(g => { if (!byKey.has(g.key)) byKey.set(g.key, []); byKey.get(g.key).push(g); });
+  const ordered = [];
+  let prev = frontGroups.length ? frontGroups[frontGroups.length - 1].key : null;
+  let total = groups.length;
+  while (total > 0) {
+    const keys = [...byKey.keys()].filter(k => byKey.get(k).length);
+    let cand = keys.filter(k => k !== prev);
+    if (!cand.length) cand = keys;
+    const count = k => byKey.get(k).length;
+    let pick = cand.find(k => count(k) > total - count(k)); // 太多的那個週期現在不排，後面就一定會連續
+    if (!pick) {
+      if (random) {
+        let r = Math.random() * cand.reduce((sum, k) => sum + count(k), 0);
+        pick = cand.find(k => (r -= count(k)) < 0) || cand[cand.length - 1];
+      } else {
+        pick = cand.slice().sort((a, b) => count(b) - count(a))[0];
+      }
+    }
+    ordered.push(byKey.get(pick).shift());
+    prev = pick;
+    total--;
+  }
+
+  batchGroupInfo = {};
+  const out = [];
+  frontGroups.concat(ordered).forEach((g, gid) => {
+    batchGroupInfo[gid] = { label: g.label };
+    g.items.forEach(it => { it._batchGid = gid; out.push(it); });
+  });
+  batchSnapshot = null;
+  return out;
+}
+
+// 批次面板上的完成只擋「這組剛出現 2 秒內」（面板每一項位置固定、完成後不會被下一項補上來，
+// 不會有主卡片那種連續誤觸，所以不套 30 秒 4 項的限制）
+function batchCompletionAllowed() {
+  if (batchSnapshot && Date.now() - batchSnapshot.shownAt < COMPLETE_MIN_DWELL_MS) {
+    showStatus('這組剛出現，請再按一次（防誤觸）');
+    return false;
+  }
+  return true;
+}
+
+// 一次移除好幾項，畫面維持在原本那一項（目前這項被移除才往後接下一項；朗讀中只有目前這項被移除才打斷）
+function removeItemsKeepCurrent(items) {
+  const gone = new Set(items);
+  const cur = currentItem();
+  let newPos;
+  if (cur && !gone.has(cur)) {
+    viewItems = viewItems.filter(it => !gone.has(it));
+    newPos = viewItems.indexOf(cur);
+  } else {
+    if (cur) stopSpeakingIfNeeded();
+    const before = viewItems.slice(0, cachePos).filter(it => gone.has(it)).length;
+    viewItems = viewItems.filter(it => !gone.has(it));
+    newPos = cachePos - before;
+  }
+  recentlyRemovedItems = items.concat(recentlyRemovedItems).slice(0, 50);
+  allItems = allItems.filter(it => !gone.has(it));
+  if (viewItems.length === 0) renderEmptyState();
+  else renderFromView(Math.min(Math.max(newPos, 0), viewItems.length - 1));
+  updateBreakdown();
+}
+
+function batchRollback(items, err) {
+  showStatus('同步失敗，請檢查網路：' + err.message, true);
+  items.forEach(it => { if (allItems.indexOf(it) === -1) allItems.push(it); });
+  applyFilter();
+}
+
+// 完成（多方＝completeByRow；習慣＝今天先不看）
+function batchComplete(items) {
+  if (!items.length) return;
+  items.forEach(it => batchSnapshot && batchSnapshot.done.set(it, '✅ 已完成'));
+  removeItemsKeepCurrent(items);
+  showStatus(items.length > 1 ? '整組 ' + items.length + ' 項完成中…' : '完成中…', true);
+  Promise.all(items.map(it => SOURCE_CONFIG[it.source].complete(it).catch(err => { batchRollback([it], err); throw err; })))
+    .then(() => showStatus(items.length > 1 ? '整組 ' + items.length + ' 項已完成 ✓' : '已標記完成 ✓'))
+    .catch(() => {});
+}
+
+// 改週期：多方＝改週期＋完成（跟主卡片一樣的規則）；習慣＝只改日曆的重複規則，不完成
+function batchSetCycle(items, newCycle) {
+  if (!items.length || !newCycle) return;
+  const multis = items.filter(it => it.source === 'multi');
+  const habits = items.filter(it => it.source === 'habit');
+  if (multis.length) {
+    multis.forEach(it => batchSnapshot && batchSnapshot.done.set(it, '✅ 改成「' + speakableCycle(newCycle) + '」並完成'));
+    removeItemsKeepCurrent(multis);
+    multis.forEach(it => {
+      apiCallWithRetry(MULTI_API_URL, { action: 'updateCycleByRow', row: it.row, value: newCycle, expect: it.text })
+        .then(() => { it.cycle = newCycle; return apiCallWithRetry(MULTI_API_URL, { action: 'completeByRow', row: it.row, expect: it.text }); })
+        .catch(err => batchRollback([it], err));
+    });
+  }
+  habits.forEach(it => {
+    const old = it.cycle;
+    if (old === newCycle) return;
+    it.cycle = newCycle;
+    SOURCE_CONFIG.habit.cycle.save(it, newCycle)
+      .then(() => showStatus('週期已更新'))
+      .catch(err => { it.cycle = old; showStatus('週期同步失敗：' + err.message, true); renderBatchPanel(); });
+  });
+  showStatus(multis.length ? '週期已改成「' + newCycle + '」，' + multis.length + ' 項完成中…' : '週期同步中…');
+  if (!multis.length) renderFromView(cachePos);
+}
+
+function batchJumpGroup(direction) {
+  const cur = currentItem();
+  if (!cur || cur._batchGid === undefined) return;
+  flushPendingSaveIfAny();
+  stopSpeakingIfNeeded();
+  const gid = cur._batchGid;
+  let pos;
+  if (direction > 0) {
+    pos = viewItems.findIndex((it, i) => i > cachePos && it._batchGid !== gid);
+    if (pos === -1) pos = 0; // 最後一組的下一組＝回到第一組
+  } else {
+    const first = viewItems.findIndex(it => it._batchGid === gid);
+    const prevIdx = first > 0 ? first - 1 : viewItems.length - 1;
+    const prevGid = viewItems[prevIdx]._batchGid;
+    pos = viewItems.findIndex(it => it._batchGid === prevGid);
+  }
+  renderFromView(pos);
+}
+
+function renderBatchPanel() {
+  const panel = document.getElementById('batchPanel');
+  if (!panel) return;
+  const cur = currentItem();
+  if (!isBatchModeActive() || !cur || cur._batchGid === undefined) {
+    panel.style.display = 'none';
+    batchSnapshot = null;
+    return;
+  }
+  const gid = cur._batchGid;
+  if (!batchSnapshot || batchSnapshot.gid !== gid) {
+    batchSnapshot = { gid, items: viewItems.filter(it => it._batchGid === gid), done: new Map(), shownAt: Date.now() };
+    batchAllArmed = false;
+  }
+  const snap = batchSnapshot;
+  const pending = snap.items.filter(it => !snap.done.has(it) && viewItems.indexOf(it) !== -1);
+
+  const gids = [];
+  viewItems.forEach(it => { if (gids[gids.length - 1] !== it._batchGid) gids.push(it._batchGid); });
+  const info = batchGroupInfo[gid] || { label: '' };
+
+  panel.innerHTML = '';
+  panel.style.display = 'block';
+  const head = document.createElement('div');
+  head.className = 'batch-head';
+  head.innerHTML = '<span></span><span></span>';
+  head.children[0].textContent = '🧺 第 ' + (gids.indexOf(gid) + 1) + ' 組／共 ' + gids.length + ' 組';
+  head.children[1].textContent = info.label;
+  panel.appendChild(head);
+
+  snap.items.forEach((it, i) => {
+    const box = document.createElement('div');
+    const doneLabel = snap.done.get(it) || (viewItems.indexOf(it) === -1 ? '✅ 已處理' : '');
+    box.className = 'batch-item' + (it === cur ? ' current' : '') + (doneLabel ? ' done' : '');
+    const text = document.createElement('div');
+    text.className = 'batch-item-text';
+    text.textContent = (i + 1) + '. ' + (it.text || '');
+    box.appendChild(text);
+    const meta = document.createElement('div');
+    meta.className = 'batch-item-meta';
+    meta.textContent = (it.source === 'habit' ? '🔁 習慣・' + habitWhenOf(it).label : '🙏 多方' + (it.tag ? '・' + it.tag : ''));
+    box.appendChild(meta);
+    const ctrl = document.createElement('div');
+    ctrl.className = 'batch-item-ctrl';
+    if (doneLabel) {
+      const lab = document.createElement('span');
+      lab.className = 'batch-done-label';
+      lab.textContent = doneLabel;
+      ctrl.appendChild(lab);
+    } else {
+      text.addEventListener('click', () => {
+        const pos = viewItems.indexOf(it);
+        if (pos === -1 || pos === cachePos) return;
+        flushPendingSaveIfAny();
+        stopSpeakingIfNeeded();
+        renderFromView(pos);
+      });
+      const sel = document.createElement('select');
+      sel.innerHTML = '<option value="">' + (it.source === 'multi' ? '週期（改了就完成）' : '週期') + '</option>';
+      SOURCE_CONFIG[it.source].cycle.options.forEach(v => {
+        const o = document.createElement('option');
+        o.value = v; o.textContent = v;
+        sel.appendChild(o);
+      });
+      sel.value = it.cycle || '';
+      sel.addEventListener('change', () => {
+        if (!sel.value || sel.value === it.cycle) return;
+        batchSetCycle([it], sel.value);
+      });
+      ctrl.appendChild(sel);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '✅ 完成';
+      btn.addEventListener('click', () => { if (batchCompletionAllowed()) batchComplete([it]); });
+      ctrl.appendChild(btn);
+    }
+    box.appendChild(ctrl);
+    panel.appendChild(box);
+  });
+
+  if (pending.length > 1) {
+    const all = document.createElement('div');
+    all.className = 'batch-all';
+    const sel = document.createElement('select');
+    const multiOnly = pending.every(it => it.source === 'multi');
+    const habitOnly = pending.every(it => it.source === 'habit');
+    sel.innerHTML = '<option value="">整組改週期' + (multiOnly ? '（並完成）' : '') + '</option>';
+    if (multiOnly || habitOnly) {
+      SOURCE_CONFIG[pending[0].source].cycle.options.forEach(v => {
+        const o = document.createElement('option');
+        o.value = v; o.textContent = v;
+        sel.appendChild(o);
+      });
+    } else {
+      sel.disabled = true; // 多方和習慣混在同一組：兩邊週期選項不同，請各自改
+    }
+    sel.addEventListener('change', () => {
+      if (!sel.value) return;
+      if (multiOnly && !batchCompletionAllowed()) { sel.value = ''; return; }
+      batchSetCycle(pending, sel.value);
+    });
+    all.appendChild(sel);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = batchAllArmed ? '再按一次：整組完成' : '✅ 整組完成（' + pending.length + '）';
+    if (batchAllArmed) btn.classList.add('armed');
+    btn.addEventListener('click', () => {
+      if (!batchAllArmed) {
+        batchAllArmed = true;
+        clearTimeout(batchAllArmTimer);
+        batchAllArmTimer = setTimeout(() => { batchAllArmed = false; renderBatchPanel(); }, DELETE_ARM_MS);
+        renderBatchPanel();
+        return;
+      }
+      batchAllArmed = false;
+      clearTimeout(batchAllArmTimer);
+      if (batchCompletionAllowed()) batchComplete(pending);
+      else renderBatchPanel();
+    });
+    all.appendChild(btn);
+    panel.appendChild(all);
+  }
+
+  const nav = document.createElement('div');
+  nav.className = 'batch-nav';
+  nav.innerHTML = '<button type="button" class="prev">◀ 上一組</button><button type="button">下一組 ▶</button>';
+  nav.children[0].addEventListener('click', () => batchJumpGroup(-1));
+  nav.children[1].addEventListener('click', () => batchJumpGroup(1));
+  panel.appendChild(nav);
 }
 
 el.prevBtn.addEventListener('click', () => {
