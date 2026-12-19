@@ -278,7 +278,7 @@ function loadPrayPeople() {
   return Promise.all([api({ action: 'getPrayPeople', name: personName, k: shareToken || '' }, true), assignedP])
     .then(([d, assigned]) => {
       people = (d.people || []).concat(assigned.map(a => ({
-        assigned: true, id: a.id, label: '指定：' + a.id, name: a.owner, note: a.text,
+        assigned: true, whole: !!a.whole, id: a.id, label: '指定：' + a.id, name: a.owner, note: a.text,
         cycle: a.cycle, ownCycle: a.ownCycle, due: a.due, nextDate: a.nextDate, lastDate: a.lastDate
       })));
       peopleLeader = d.leader || '';
@@ -300,35 +300,33 @@ function loadAssignments() {
   return api({ action: 'getPrayerAssignments', name: personName }, true)
     .then(d => {
       assignments = d.assignments || [];
-      const ae = document.activeElement;
-      if (speaking || (ae && /^(TEXTAREA|INPUT)$/.test(ae.tagName) && ae.type !== 'checkbox')) return;
-      if (tab === 'today') renderCard(); else if (tab === 'all') renderList();
+      renderAssignBox();
     })
     .catch(() => {});
 }
-function assignHtml(text) {
-  if (!canAssign()) return '';
-  const mine = assignments.filter(a => a.text === text);
-  return '<div class="assign">➡️ 指定給：'
+// 整個人指定給別人（2026-12-19）：例如把蔡政宏指定給陳豪雷，陳豪雷的「👥 為人禱告」多一張「為蔡政宏禱告」（列出蔡政宏的事項）
+function renderAssignBox() {
+  const box = document.getElementById('assignBox');
+  if (!box) return;
+  if (!canAssign()) { box.innerHTML = ''; return; }
+  const mine = assignments.filter(a => a.whole);
+  box.innerHTML = '<div class="assign" style="justify-content:center;margin:4px 0 10px">➡️ 把' + esc(personName) + '指定給：'
     + mine.map(a => '<span class="chip">' + esc(a.target) + ' <button class="unassign" data-target="' + esc(a.target) + '">✕</button></span>').join('')
     + '<button class="btn assignBtn" style="padding:2px 10px;font-size:14px">＋ 指定</button></div>';
-}
-function bindAssign(root, text) {
-  root.querySelectorAll('.unassign').forEach(b => b.addEventListener('click', () => {
+  box.querySelectorAll('.unassign').forEach(b => b.addEventListener('click', () => {
     const target = b.dataset.target;
     b.disabled = true;
-    write({ action: 'assignPrayerItem', name: personName, text, target, on: '0' })
+    write({ action: 'assignPrayerPerson', name: personName, target, on: '0' })
       .then(() => { showStatus('已取消指定給「' + target + '」'); return loadAssignments(); })
       .catch(e => { b.disabled = false; showStatus('取消失敗：' + e.message, true); });
   }));
-  const add = root.querySelector('.assignBtn');
-  if (add) add.addEventListener('click', () => {
-    const target = (prompt('把這個事項指定給誰？（輸入禱告網絡裡的姓名，會出現在他禱告小幫手的「👥 為人禱告」）\n\n' + text) || '').replace(/\s+/g, ' ').trim();
+  box.querySelector('.assignBtn').addEventListener('click', () => {
+    const target = (prompt('把「' + personName + '」指定給誰代禱？\n（輸入禱告網絡裡的姓名，他的禱告小幫手「👥 為人禱告」會多一張「為' + personName + '禱告」，列出' + personName + '的事項）') || '').replace(/\s+/g, ' ').trim();
     if (!target) return;
     if (target === personName) { showStatus('不用指定給自己', true); return; }
     showStatus('指定中…');
-    write({ action: 'assignPrayerItem', name: personName, text, target, on: '1' })
-      .then(() => { showStatus('已指定給「' + target + '」'); return loadAssignments(); })
+    write({ action: 'assignPrayerPerson', name: personName, target, on: '1' })
+      .then(() => { showStatus('已把' + personName + '指定給「' + target + '」'); return loadAssignments(); })
       .catch(e => showStatus('指定失敗：' + e.message, true));
   });
 }
@@ -406,10 +404,11 @@ function renderPerson() {
         + '<div class="sub">今天 ' + dueItems.length + ' 項・共 ' + items.length + ' 個事項'
         + (shareToken ? '' : '　<label class="switch" style="display:inline-flex"><input type="checkbox" id="sel"' + (selected ? ' checked' : '') + '> 進 all.html</label>'
           + '　<button class="btn" id="shareBtn" style="padding:4px 12px;font-size:14px">🔗 給本人的連結</button>')
-        + '</div><div id="shareBox"></div>')
+        + '</div><div id="assignBox"></div><div id="shareBox"></div>')
     + '<div class="tabs"></div>'
     + '<div id="body"></div>';
   renderTabs();
+  renderAssignBox();
   const shareBtn = document.getElementById('shareBtn');
   if (shareBtn) shareBtn.addEventListener('click', () => showShareLink(false));
   const sel = document.getElementById('sel');
@@ -450,7 +449,7 @@ function renderPeopleTab() {
       + '<span class="badge">第 ' + (ppos + 1) + ' 位 / 共 ' + duePeople.length + ' 位</span>'
       + (pp.assigned ? ' <span class="badge" style="background:#3d4a5c">➡️ 指定代禱</span>' : '')
       + '<div class="pname">' + esc(pp.name) + '</div>'
-      + (pp.note ? (pp.assigned ? '<div class="ptext" style="text-align:center">' + esc(pp.note) + '</div>'
+      + (pp.note ? (pp.assigned ? '<div class="ptext" style="text-align:center;white-space:pre-line">' + esc(pp.note) + '</div>'
         : '<div class="meta" style="text-align:center;margin-bottom:8px">' + esc(pp.note) + '</div>') : '')
       + '<label class="small">週期</label>' + cycleSelectHtml(pp.cycle)
       + '<div class="row"><button class="big less" id="pless">🔻 禱告更少</button><button class="big more" id="pmore">🔺 禱告更多</button></div>'
@@ -672,11 +671,9 @@ function renderCard() {
     + '<div class="row"><button class="big nav" id="prev">◀ 上一項</button><button class="big nav" id="next">下一項 ▶</button></div>'
     + '<div class="row"><button class="big speak" id="speak">' + (speaking ? '⏹ 停止朗讀' : '🔊 開始朗讀') + '</button><button class="big del" id="del">🗑 刪除</button></div>'
     + publicToggleHtml('事項', it.text)
-    + assignHtml(it.text)
     + '</div>' + addBoxHtml();
   bindAdd();
   bindPublicToggle(body, '事項', it.text);
-  bindAssign(body.querySelector('.card'), it.text);
   bindTextEdit(it, document.getElementById('text'));
   document.getElementById('cycle').addEventListener('change', e => changeCycle(it, e.target.value));
   document.getElementById('done').addEventListener('click', () => complete(it));
@@ -700,10 +697,6 @@ function renderList() {
     div.innerHTML = '<div class="main"><textarea rows="1" style="font-size:18px;margin:0">' + esc(it.text) + '</textarea>'
       + '<div class="meta">' + (groupName ? esc(it.name) + '・' : '') + esc(it.cycle || '未設週期') + '・' + (it.due ? '今天要禱告' : '下次 ' + esc(it.nextDate)) + '</div></div>'
       + '<button class="btn del" style="border-radius:12px">🗑</button>';
-    if (canAssign()) {
-      div.querySelector('.main').insertAdjacentHTML('beforeend', assignHtml(it.text));
-      bindAssign(div, it.text);
-    }
     bindTextEdit(it, div.querySelector('textarea'));
     bindDelete(div.querySelector('button.del'), it);
     lst.appendChild(div);
@@ -906,7 +899,7 @@ async function speakText(text) {
 }
 
 function speakContentOf(it) {
-  if (it.assigned) return '為' + it.name + '禱告。' + it.note + '。' + (it.cycle || ''); // 指定代禱
+  if (it.assigned) return '為' + it.name + '禱告。' + (it.note ? it.note.replace(/\n/g, '。') + '。' : '') + (it.cycle || ''); // 指定代禱
   if (it.id !== undefined) return publicTitleOf(it) + '。' + (it.cycle || ''); // 📢 公禱
   if (it.label !== undefined) return it.name + '。' + (it.cycle || ''); // 👥 為人禱告：唸名字＋週期
   return (groupName ? it.name + '。' : '') + it.text + '。' + (it.cycle || '');
