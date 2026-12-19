@@ -4238,6 +4238,7 @@ async function runBatchGroupPass(gid, isPureMode) {
   for (let pass = 0; pass < times; pass++) {
     const list = groupNow();
     if (!list.length) break;
+    let announced = false; // 輪數只在每一輪的第一項前唸一次（2026-12-19 使用者：「1」唸太多次）
     for (let k = pass === 0 ? startIdx : 0; k < list.length; k++) {
       if (!autoPlayActive) return 'stop';
       const it = list[k];
@@ -4247,7 +4248,8 @@ async function runBatchGroupPass(gid, isPureMode) {
       const nextIt = list[k + 1] || (pass + 1 < times ? list[0] : null);
       if (nextIt) prefetchZephyr(textOfItem(nextIt));
       el.speakBtn.textContent = `⏹ 停止朗讀（第 ${pass + 1}/${times} 輪・${k + 1}/${list.length}）`;
-      const ok = await speakOnePass(speakTextOfCard(), isBible && times === 1 ? null : pass + 1);
+      const ok = await speakOnePass(speakTextOfCard(), (isBible && times === 1) || announced ? null : pass + 1);
+      announced = true;
       if (!autoPlayActive) return 'stop';
       if (autoPlayInterrupted) return 'interrupted';
       if (!ok && !isPureMode) {
