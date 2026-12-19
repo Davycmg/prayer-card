@@ -2671,8 +2671,7 @@ el.cycleSelect.addEventListener('change', () => {
         // 重試 3 次都失敗，代表這項其實沒有真的完成，加回清單裡，不然畫面上顯示「已完成」
         // 但試算表其實沒改到，重新整理後這項又跑回來，會誤以為出了怪異的 bug
         showStatus('同步失敗，請檢查網路：' + err.message, true);
-        allItems.push(item);
-        applyFilter();
+        restoreRemovedItem(item);
       });
     return;
   }
@@ -2767,6 +2766,7 @@ function reindexRowsAfterDelete(source, deletedRow) {
 // 剛移除的項目留著一份，操作歷程要用它查出文字（「完成」是先從畫面移除才送出請求）
 let recentlyRemovedItems = [];
 function removeItemFromLists(item) {
+  if (isBatchModeActive() && item._batchGid !== undefined) { removeItemsKeepCurrent([item]); return; }
   recentlyRemovedItems = [item].concat(recentlyRemovedItems).slice(0, 50);
   allItems = allItems.filter(it => it !== item);
   const idx = viewItems.indexOf(item);
@@ -2849,8 +2849,7 @@ el.completeBtn.addEventListener('click', () => {
 
   config.complete(item).then(() => showStatus('已標記完成 ✓')).catch(err => {
     showStatus('同步失敗，請檢查網路：' + err.message, true);
-    allItems.push(item);
-    applyFilter();
+    restoreRemovedItem(item);
   });
 });
 
@@ -2894,8 +2893,7 @@ el.deleteBtn.addEventListener('click', () => {
     .then(() => showStatus('已刪除 ✓'))
     .catch(err => {
       showStatus('同步失敗，請檢查網路：' + err.message, true);
-      allItems.push(item);
-      applyFilter();
+      restoreRemovedItem(item);
     });
 });
 
@@ -2929,8 +2927,7 @@ armConfirmButton(document.getElementById('hlToPushBtn'), '再按一次：輸出�
     .then(() => showStatus('已輸出到 PUSH（週期每月），並從 Highlight 刪除 ✓'))
     .catch(err => {
       showStatus(err.message.startsWith('已輸出') ? err.message : '輸出失敗：' + err.message, true);
-      allItems.push(item);
-      applyFilter();
+      restoreRemovedItem(item);
     });
 });
 
@@ -3040,8 +3037,7 @@ function bindMoveToListButton(btn, label, action) {
     showStatus('已移到「' + label + '」清單');
     apiCallWithRetry(MULTI_API_URL, { action: action, taskId: item.id }).catch(err => {
       showStatus('移到' + label + '失敗：' + err.message, true);
-      allItems.push(item);
-      applyFilter();
+      restoreRemovedItem(item);
     });
   });
 }
@@ -3082,8 +3078,7 @@ function setDueDateAndMaybeRemove(action, computeNewDate, doneMsg) {
     .catch(err => {
       showStatus('同步失敗，請重新再按一次：' + err.message, true);
       if (!staysDue) {
-        allItems.push(item);
-        applyFilter();
+        restoreRemovedItem(item);
       }
     });
 }
@@ -3290,8 +3285,7 @@ function setCycleAndComplete(item, newCycle) {
       .then(() => { item.cycle = newCycle; return apiCallWithRetry(NETWORK_API_URL, { action: 'completeNoteItem', name: item.name, text: item.text, _label: label }); })
       .catch(err => {
         showStatus('同步失敗，請檢查網路：' + err.message, true);
-        allItems.push(item);
-        applyFilter();
+        restoreRemovedItem(item);
       });
     return;
   }
@@ -3300,8 +3294,7 @@ function setCycleAndComplete(item, newCycle) {
     .then(() => apiCallWithRetry(apiUrl, { action: 'completeByRow', row: row, expect: item.text }))
     .catch(err => {
       showStatus('同步失敗，請檢查網路：' + err.message, true);
-      allItems.push(item);
-      applyFilter();
+      restoreRemovedItem(item);
     });
 }
 
@@ -3446,7 +3439,9 @@ function batchCompletionAllowed() {
 }
 
 // 一次移除好幾項，畫面維持在原本那一項（目前這項被移除才往後接下一項；朗讀中只有目前這項被移除才打斷）
+var batchRemovedAt = new WeakMap(); // 被移除的項目原本在 viewItems 的位置（失敗時插回原位，不重新洗牌分組）
 function removeItemsKeepCurrent(items) {
+  items.forEach(it => { const i = viewItems.indexOf(it); if (i !== -1) batchRemovedAt.set(it, i); });
   const gone = new Set(items);
   const cur = currentItem();
   let newPos;
@@ -3455,9 +3450,17 @@ function removeItemsKeepCurrent(items) {
     newPos = viewItems.indexOf(cur);
   } else {
     if (cur) stopSpeakingIfNeeded();
-    const before = viewItems.slice(0, cachePos).filter(it => gone.has(it)).length;
+    // 2026-12-19 使用者：刪掉組裡一項時這一組就亂掉。目前這項被移除時，先留在同一組剩下的項目
+    // （優先它後面的，沒有就前面的），整組都沒了才往下一組走。
+    let target = null;
+    if (cur && cur._batchGid !== undefined) {
+      const after = viewItems.slice(cachePos + 1).find(it => !gone.has(it) && it._batchGid === cur._batchGid);
+      const before = viewItems.slice(0, cachePos).reverse().find(it => !gone.has(it) && it._batchGid === cur._batchGid);
+      target = after || before || null;
+    }
+    const removedBefore = viewItems.slice(0, cachePos).filter(it => gone.has(it)).length;
     viewItems = viewItems.filter(it => !gone.has(it));
-    newPos = cachePos - before;
+    newPos = target ? viewItems.indexOf(target) : cachePos - removedBefore;
   }
   recentlyRemovedItems = items.concat(recentlyRemovedItems).slice(0, 50);
   allItems = allItems.filter(it => !gone.has(it));
@@ -3466,10 +3469,32 @@ function removeItemsKeepCurrent(items) {
   updateBreakdown();
 }
 
-function batchRollback(items, err) {
-  showStatus('同步失敗，請檢查網路：' + err.message, true);
-  items.forEach(it => { if (allItems.indexOf(it) === -1) allItems.push(it); });
+// 失敗時把項目加回來：批次模式插回原位（不重新洗牌分組），其他時候照舊重新套用篩選
+function restoreRemovedItem(item) {
+  if (isBatchModeActive() && item._batchGid !== undefined && batchRemovedAt.has(item)) {
+    batchRollback([item], null);
+    return;
+  }
+  allItems.push(item);
   applyFilter();
+}
+function batchRollback(items, err) {
+  if (err) showStatus('同步失敗，請檢查網路：' + err.message, true);
+  // 插回原本的位置（同一組），不重新洗牌分組，畫面停在原本那一項
+  const cur = currentItem();
+  items.forEach(it => {
+    if (allItems.indexOf(it) === -1) allItems.push(it);
+    if (viewItems.indexOf(it) !== -1) return;
+    const at = batchRemovedAt.get(it);
+    viewItems.splice(at === undefined || at < 0 ? viewItems.length : Math.min(at, viewItems.length), 0, it);
+    if (batchSnapshot) batchSnapshot.done.delete(it);
+  });
+  // 加回來的項目不在目前這組（例如整組只剩它、刪掉後已換到下一組）：沒在朗讀就跳回它那一組
+  const back = items.find(it => viewItems.indexOf(it) !== -1);
+  let pos = cur ? viewItems.indexOf(cur) : 0;
+  if (back && !autoPlayActive && (!cur || cur._batchGid !== back._batchGid)) pos = viewItems.indexOf(back);
+  renderFromView(pos === -1 ? 0 : pos);
+  updateBreakdown();
 }
 
 // 完成（多方＝completeByRow；習慣＝今天先不看）
@@ -4363,8 +4388,7 @@ async function runAutoPlay() {
 
       config.complete(item).catch(err => {
         showStatus('同步失敗：' + err.message, true);
-        allItems.push(item);
-        applyFilter();
+        restoreRemovedItem(item);
       });
       removeItemFromLists(item);
 
@@ -4519,8 +4543,7 @@ function voiceSetAnchiTag() {
     .then(() => showStatus('已設成「A安祺禱告」標籤 ✓'))
     .catch(err => {
       item.tag = oldTag;
-      allItems.push(item);
-      applyFilter();
+      restoreRemovedItem(item);
       showStatus('安祺禱告標籤同步失敗：' + err.message, true);
     });
 }
