@@ -695,7 +695,8 @@ const SOURCE_CONFIG = {
       save: (item, value, prevNote) => apiCallWithRetry(NETWORK_API_URL, { action: 'updateNoteByRow', row: item.row, value, expect: item.text })
         .then(d => { syncNoteItemsFromNote(item, value, prevNote); return d; })
     },
-    complete: (item) => apiCallWithRetry(NETWORK_API_URL, { action: 'completeByRow', row: item.row, expect: item.text }),
+    complete: (item) => apiCallWithRetry(NETWORK_API_URL, { action: 'completeByRow', row: item.row, expect: item.text })
+      .then(d => { networkAutoDecideExport(item); return d; }),
     delete: {
       show: true,
       confirmText: '⚠️ 這會直接從試算表刪掉這一列（可以到「📜 操作歷程」按復原加回來），確定要刪除嗎？',
@@ -3258,6 +3259,22 @@ el.toHighlightCandBtn.addEventListener('click', () => {
     .catch(err => showStatus('加入候選區失敗：' + err.message, true));
 });
 
+// 網絡禱告完成時自動「抉擇」＋輸出（2026-12-20 使用者指定）：完成成功後 50-50 抽籤，抽到「輸出」就把
+// 「1姓名」＋備註複製到 Google Tasks 預設清單（copyTextToTasks，不重試）。所有完成路徑（完成鈕、批次面板、
+// 連禱、禱告更多／更少、語音週期指令）都會跑。結果顯示在狀態列並進操作歷程。
+function networkAutoDecideExport(item) {
+  if (!item || item.source !== 'network') return;
+  const yes = Math.random() < 0.5;
+  // 晚一點再顯示，免得被「已標記完成 ✓」蓋掉
+  if (!yes) { setTimeout(() => showStatus('已完成「' + item.text + '」；🎲 抉擇：❌ 不輸出'), 100); return; }
+  apiCallWithRetry(MULTI_API_URL, { action: 'copyTextToTasks', title: '1' + (item.text || ''), note: item.note || '' })
+    .then(data => {
+      if (!data || !data.copied) { showStatus('🎲 抉擇：✅ 輸出，但輸出到 Tasks 失敗：' + item.text, true); return; }
+      showStatus('已完成「' + item.text + '」；🎲 抉擇：✅ 輸出 → 已加到 Google Tasks');
+    })
+    .catch(err => showStatus('🎲 抉擇：✅ 輸出，但輸出到 Tasks 失敗：' + err.message, true));
+}
+
 // 「抉擇」：要不要輸出到 Tasks，50-50 抽籤，只顯示結果
 el.networkDecideBtn.addEventListener('click', () => {
   const yes = Math.random() < 0.5;
@@ -3307,6 +3324,7 @@ function setCycleAndComplete(item, newCycle) {
 
   apiCallWithRetry(apiUrl, { action: 'updateCycleByRow', row: row, value: newCycle, expect: item.text })
     .then(() => apiCallWithRetry(apiUrl, { action: 'completeByRow', row: row, expect: item.text }))
+    .then(() => { if (item.source === 'network') networkAutoDecideExport(item); })
     .catch(err => {
       showStatus('同步失敗，請檢查網路：' + err.message, true);
       restoreRemovedItem(item);
