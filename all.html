@@ -357,6 +357,10 @@
 </div>
 
 <div class="batch-panel" id="batchPanel" style="display:none;"></div>
+<!-- 批次面板下方也有一顆開始朗讀（2026-12-20），按下＝按上面那顆，文字跟著同步 -->
+<div class="controls" id="speakBtn2Row" style="display:none;margin-top:-4px;margin-bottom:12px;">
+  <button class="btn speak" id="speakBtn2">🔊 開始朗讀</button>
+</div>
 
 <div class="card">
   <span class="habit-when" id="habitWhen" style="display:none;"></span>
@@ -4458,6 +4462,20 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+(function setupSpeakBtn2() {
+  const b2 = document.getElementById('speakBtn2');
+  const row = document.getElementById('speakBtn2Row');
+  const panel = document.getElementById('batchPanel');
+  if (!b2 || !row || !panel) return;
+  b2.addEventListener('click', () => el.speakBtn.click());
+  const sync = () => {
+    b2.textContent = el.speakBtn.textContent;
+    row.style.display = panel.style.display === 'none' ? 'none' : '';
+  };
+  new MutationObserver(sync).observe(el.speakBtn, { childList: true, characterData: true, subtree: true });
+  new MutationObserver(sync).observe(panel, { attributes: true, attributeFilter: ['style'] });
+  sync();
+})();
 el.speakBtn.addEventListener('click', () => {
   if (autoPlayActive) {
     autoPlayActive = false;
