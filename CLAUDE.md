@@ -200,6 +200,8 @@ LINE 任務（💬）用 Claude Haiku（`claude-haiku-5-5`，effort `low`，stru
 
 網絡卡片（`source === 'network'`）在「匯出到表單回覆1」下方多一排兩顆按鈕：「📋 輸出到 Tasks」（按兩下確認）把姓名加前綴 `1`（跟多方禱告「複製到 Tasks」一樣，`1` 後面沒有空格）當標題、備註框內容當 notes，複製到 Google Tasks 預設清單；只複製，網絡那邊的項目不完成、不刪除。後端是禱告卡的新 action `copyTextToTasks`（`title`、`note`，任務由禱告卡專案建立，之後改得動），不重試（避免重複建任務），**要手動發布新版本才生效**。「🎲 抉擇」純前端 50-50 抽「✅ 輸出／❌ 不輸出」，只顯示結果，換項目就清掉。
 
+**完成時自動抉擇＋輸出（2026-12-20）**：網絡卡片完成成功後（完成鈕、批次面板、連禱、禱告更多／更少、語音週期指令都算）自動 50-50 抽籤（`networkAutoDecideExport()`），抽到「輸出」就打 `copyTextToTasks`（「1姓名」＋備註）到 Google Tasks 預設清單，結果顯示在狀態列、輸出進操作歷程。手動的兩顆按鈕還在。純前端。
+
 ## all.html 篩選記憶（2026-11-16）
 
 篩選列選了哪些來源（`activeSources`）存在 localStorage `allHtml_activeSources`，重新整理後接續同樣的篩選（只記這台裝置）。按「全部」也會記成全選。純前端，merge 進 main 就生效。
