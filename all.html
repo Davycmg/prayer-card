@@ -3251,7 +3251,7 @@ function networkAutoDecideExport(item) {
   if (!item || item.source !== 'network') return;
   const name = item.text || '';
   if (Math.random() >= 0.5) { reportNetworkDecide(name + ' ❌ 不輸出'); return; }
-  apiCallWithRetry(MULTI_API_URL, { action: 'copyTextToTasks', title: '1' + name, note: item.note || '' })
+  apiCallWithRetry(MULTI_API_URL, { action: 'copyTextToTasks', title: '1' + name, note: item.note || '', _label: '🎲 ' + name + '（網絡）' })
     .then(data => {
       if (!data || !data.copied) { reportNetworkDecide(name + ' ✅ 輸出但失敗', true); return; }
       reportNetworkDecide(name + ' ✅ 已輸出到 Tasks');
