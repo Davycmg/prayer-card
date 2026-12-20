@@ -499,7 +499,18 @@
     <input type="checkbox" id="batchModeToggle" checked>
     <span class="slider"></span>
   </label>
-  <span>🧺 批次禱告（有選「多方」或「習慣」時，一次三項）</span>
+  <span>🧺 批次禱告（有選「多方」或「習慣」時，一次一組）</span>
+</div>
+
+<div class="repeat-row" id="batchSizeRow">
+  <span>🧺 每組幾項：</span>
+  <div class="repeat-options" id="batchSizeOptions">
+    <button type="button" data-size="3">3</button>
+    <button type="button" data-size="4">4</button>
+    <button type="button" data-size="5">5</button>
+    <button type="button" data-size="6">6</button>
+    <button type="button" data-size="7">7</button>
+  </div>
 </div>
 
 <div class="toggle-row" id="randomOrderRow">
@@ -3309,7 +3320,9 @@ function setCycleAndComplete(item, newCycle) {
 // 分組規則：同一個來源＋同週期的先洗牌、三項一組；湊不滿三項的剩餘項目再合成混合組；
 // 組的順序隨機，但盡量不讓相鄰兩組是同一個週期。習慣：不重複的行程（過去的最前面）一律排在最前面。
 // 經文照章節順序三節一組，跟其他組一組一組交錯。不重複的習慣在面板上是「🗑 刪除」（刪掉日曆行程），不是完成。
-const BATCH_SIZE = 3;
+// 每組幾項可以選 3～7（2026-12-20），存 localStorage allHtml_batchSize
+const BATCH_SIZE_KEY = 'allHtml_batchSize';
+let BATCH_SIZE = Math.min(7, Math.max(3, parseInt(localStorage.getItem(BATCH_SIZE_KEY), 10) || 3));
 const BATCH_MODE_KEY = 'allHtml_batchMode';
 var batchSnapshot = null; // { gid, items, done: Map(item → 顯示文字), shownAt }
 var batchGroupInfo = {};  // gid → { label }
@@ -3321,6 +3334,21 @@ var batchAllArmTimer = null;
   t.checked = localStorage.getItem(BATCH_MODE_KEY) !== '0';
   t.addEventListener('change', () => {
     try { localStorage.setItem(BATCH_MODE_KEY, t.checked ? '1' : '0'); } catch (e) {}
+    stopSpeakingIfNeeded();
+    flushPendingSaveIfAny();
+    applyFilter();
+  });
+  const box = document.getElementById('batchSizeOptions');
+  const mark = () => box.querySelectorAll('button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.size, 10) === BATCH_SIZE));
+  mark();
+  box.addEventListener('click', e => {
+    const b = e.target.closest('button[data-size]');
+    if (!b) return;
+    const n = parseInt(b.dataset.size, 10);
+    if (n === BATCH_SIZE) return;
+    BATCH_SIZE = n;
+    try { localStorage.setItem(BATCH_SIZE_KEY, String(n)); } catch (e2) {}
+    mark();
     stopSpeakingIfNeeded();
     flushPendingSaveIfAny();
     applyFilter();
