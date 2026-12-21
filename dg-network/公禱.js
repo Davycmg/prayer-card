@@ -143,11 +143,22 @@ function setPublicPrayer_(owner, kind, text, on) {
   });
 }
 
+// 整個人指定代禱拆成每行一張卡片（2026-12-21）：卡片代碼＝公禱代碼＋ASSIGNED_LINE_SEP_＋事項文字，
+// 「公禱紀錄」B 欄也存這個組合代碼，所以每一行各自完成、各自算週期。
+const ASSIGNED_LINE_SEP_ = '｜';
+
 function requirePublicPrayer_(id) {
   id = noteItemNorm_(id);
-  const en = readPublicPrayers_(getPublicPrayerSheet_()).filter(x => x.id === id)[0];
+  const cut = id.indexOf(ASSIGNED_LINE_SEP_);
+  const baseId = cut === -1 ? id : id.slice(0, cut);
+  const en = readPublicPrayers_(getPublicPrayerSheet_()).filter(x => x.id === baseId)[0];
   if (!en) throw new Error('這張公禱已經取消了，請重新整理');
-  return en;
+  if (cut === -1) return en;
+  const line = id.slice(cut + 1);
+  if (en.kind !== '全人') throw new Error('不認得的卡片代碼');
+  const p = readNotePersons_().persons[en.owner];
+  if (!p || p.lines.indexOf(line) === -1) throw new Error('這個事項已經不在了，請重新整理');
+  return { id: id, owner: en.owner, kind: en.kind, text: line, target: en.target };
 }
 
 function completePublicPrayer_(viewer, id) {
@@ -300,17 +311,23 @@ function getAssignedPrayers_(viewer) {
   const items = [];
   entries.forEach(en => {
     if (!publicPrayerAlive_(en, ctx)) return;
-    const s = logs[prayPeopleKey_(viewer, en.id)] || {};
-    const whole = en.kind === '全人';
-    items.push({
-      id: en.id, owner: en.owner, whole: whole,
-      text: whole ? ((ctx.persons[en.owner] || { lines: [] }).lines.join('\n')) : en.text,
-      cycle: s.cycle || PUBLIC_PRAYER_DEFAULT_CYCLE_,
-      ownCycle: !!s.cycle,
-      due: isDueToday_(s.nextVal),
-      nextDate: formatNoteItemDate_(s.nextVal),
-      lastDate: formatNoteItemDate_(s.thisVal)
-    });
+    const push = (id, text, whole) => {
+      const s = logs[prayPeopleKey_(viewer, id)] || {};
+      items.push({
+        id: id, owner: en.owner, whole: whole, text: text,
+        cycle: s.cycle || PUBLIC_PRAYER_DEFAULT_CYCLE_,
+        ownCycle: !!s.cycle,
+        due: isDueToday_(s.nextVal),
+        nextDate: formatNoteItemDate_(s.nextVal),
+        lastDate: formatNoteItemDate_(s.thisVal)
+      });
+    };
+    if (en.kind === '全人') { // 整個人：備註每一行一張卡片
+      const lines = (ctx.persons[en.owner] || { lines: [] }).lines;
+      lines.forEach(line => push(en.id + ASSIGNED_LINE_SEP_ + line, line, true));
+    } else {
+      push(en.id, en.text, false);
+    }
   });
   return { items: items };
 }
