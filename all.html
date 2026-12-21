@@ -322,6 +322,8 @@
   .batch-panel button.armed { background: #f5b400; color: #3a2a00; }
   .batch-nav button { flex: 1; background: var(--main-primary); }
   .batch-nav button.prev { background: var(--main-primary-light); color: var(--main-primary-light-text); }
+  .batch-panel button.note-toggle { background: var(--main-primary-light); color: var(--main-primary-light-text); border: 1px solid var(--border-strong); }
+  .batch-panel button.note-toggle.on { background: #3d4a5c; color: white; border-color: #3d4a5c; }
   .batch-done-label { font-size: 13px; color: var(--teal); font-weight: bold; }
   .loading-overlay {
     position: fixed; inset: 0; background: rgba(255,255,255,0.7);
@@ -3608,6 +3610,8 @@ function renderBatchPanel() {
   if (!batchSnapshot || batchSnapshot.gid !== gid) {
     batchSnapshot = { gid, items: viewItems.filter(it => it._batchGid === gid), done: new Map(), shownAt: Date.now() };
     batchAllArmed = false;
+    // 換到別組：上一組的「完整」設定不帶過來
+    if (!batchSnapshot.items.some(it => speakFullSet.has(it))) speakFullSet.clear();
   }
   const snap = batchSnapshot;
   const pending = snap.items.filter(it => !snap.done.has(it) && viewItems.indexOf(it) !== -1);
@@ -3672,6 +3676,21 @@ function renderBatchPanel() {
         const sp = document.createElement('span');
         sp.style.flex = '1';
         ctrl.appendChild(sp);
+      }
+      if (hasSpeakableNote(it)) {
+        const nb = document.createElement('button');
+        nb.type = 'button';
+        const on = speakFullSet.has(it);
+        nb.className = 'note-toggle' + (on ? ' on' : '');
+        nb.textContent = on ? '📖 唸備註' : '不唸備註';
+        nb.title = '朗讀時要不要唸這個人的備註';
+        nb.addEventListener('click', () => {
+          if (speakFullSet.has(it)) speakFullSet.delete(it); else speakFullSet.add(it);
+          if (speakFullItem === it) speakFullItem = null;
+          renderBatchPanel();
+          if (autoPlayActive) prefetchZephyr(textOfItem(it));
+        });
+        ctrl.appendChild(nb);
       }
       const action = batchActionOf(it);
       if (action === 'delete') {
@@ -4260,8 +4279,11 @@ function joinSpeak(parts) {
 
 // 2026-11-29 網絡禱告預設不唸備註，朗讀中說「完整」才把這一張的備註也唸出來（只對那一張有效）
 let speakFullItem = null;
+// 🧺 批次模式（2026-12-21）：按「完整」＝整組有備註的網絡都唸備註；面板上每人的「📖 唸備註」可個別關掉／打開
+const speakFullSet = new Set();
+function hasSpeakableNote(it) { return !!it && it.source === 'network' && !!String(it.note || '').trim(); }
 function noteSpoken(item) {
-  return !!item && (item.source !== 'network' || speakFullItem === item);
+  return !!item && (item.source !== 'network' || speakFullItem === item || speakFullSet.has(item));
 }
 
 function textOfItem(item, noCycle) {
@@ -4569,9 +4591,24 @@ function showVoiceHeard(msg) {
 function voiceSpeakFull() {
   const item = currentItem();
   if (!item) return;
-  if (!String(item.note || '').trim()) { showStatus('這一項沒有備註'); return; }
-  speakFullItem = item;
-  showStatus('完整朗讀（含備註）');
+  // 批次模式：整組有備註的網絡都改成唸備註（不想唸的，在面板上按那個人的「📖 唸備註」關掉）
+  const group = isBatchModeActive() && item._batchGid !== undefined
+    ? viewItems.filter(it => it._batchGid === item._batchGid && hasSpeakableNote(it)) : [];
+  if (group.length > 1) {
+    speakFullSet.clear();
+    group.forEach(it => speakFullSet.add(it));
+    renderBatchPanel();
+    showStatus('整組完整朗讀（含備註）；不想唸的在上面面板按「📖 唸備註」關掉');
+    // 朗讀中：從這組第 1 項重新唸
+    if (autoPlayActive) {
+      const firstPos = viewItems.findIndex(it => it._batchGid === item._batchGid);
+      if (firstPos !== -1 && firstPos !== cachePos) renderFromView(firstPos);
+    }
+  } else {
+    if (!String(item.note || '').trim()) { showStatus('這一項沒有備註'); return; }
+    speakFullItem = item;
+    showStatus('完整朗讀（含備註）');
+  }
   // 沒在朗讀（按鈕）就直接從這張開始朗讀
   if (!autoPlayActive) { el.speakBtn.click(); return; }
   stopSpeakingIfNeeded(); // 打斷目前這遍，連禱會接著從這張重新唸（這次含備註）
