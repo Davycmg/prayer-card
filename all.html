@@ -2314,7 +2314,7 @@ function renderFromView(pos) {
   el.quadActionsRow.style.display = (isMulti || isTask) ? 'flex' : 'none';
   el.workdayBtn.style.display = isTask ? '' : 'none';
   el.weekendBtn.style.display = isTask ? '' : 'none';
-  el.addToNetworkBtn.style.display = isTask ? '' : 'none';
+  el.addToNetworkBtn.style.display = (isTask || isMulti) ? '' : 'none'; // 2026-12-21 多方禱告也可以
   [el.copyToTasksBtn, el.setWeekdayBtn, el.setWeekendBtn].forEach(b => { b.style.display = isMulti ? '' : 'none'; });
   // 2026-11-29 網絡禱告也有「禱告更多／更少」（語音指令「更多」「更少」也才有作用）
   el.prayMoreLessRow.style.display = (isMulti || item.source === 'network' || item.source === 'noteitem') ? 'flex' : 'none';
@@ -3151,6 +3151,7 @@ el.noteItemSelectBtn.addEventListener('click', () => {
   toggleNoteItemSelected();
 });
 
+// 2026-12-21 多方禱告也有這顆（姓名預設整段文字，跳視窗改成人名；文字＋備註放網絡備註；多方那一列不動）。
 // 待辦／LINE「🌐 加入禱告網絡」（2026-11-17）：把這個人加進 dg-network「表單回覆 1」。
 // 姓名：標題裡第一段引號（"呂信偉" 或 “呂信偉”）；沒有引號就取去掉「1 」前綴後、第一個冒號前的文字。
 // 其餘資訊（整個標題＋待辦備註）放備註。按下先跳視窗讓使用者確認／修改姓名。待辦本身不動。
@@ -3166,7 +3167,7 @@ function guessNetworkNameFromTitle(title) {
 
 el.addToNetworkBtn.addEventListener('click', () => {
   const item = currentItem();
-  if (!item || item.source !== 'task') return;
+  if (!item || (item.source !== 'task' && item.source !== 'multi')) return;
   flushPendingSaveIfAny();
   const title = el.itemText.value || item.text || '';
   const name = (window.prompt('加入禱告網絡：確認姓名（其餘資訊會放進備註）', guessNetworkNameFromTitle(title)) || '').trim();
