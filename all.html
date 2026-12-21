@@ -4583,6 +4583,9 @@ function voiceSpeakFull() {
   const group = isBatchModeActive() && item._batchGid !== undefined
     ? viewItems.filter(it => it._batchGid === item._batchGid && hasSpeakableNote(it)) : [];
   if (group.length > 1) {
+    // 2026-12-21：整組已經是完整朗讀就不再動作（朗讀中再按一次／語音辨識聽到喇叭唸出「完整」，
+    // 以前會從這組第 1 項重唸，聽起來像突然跳到別人的備註）
+    if (group.every(it => speakFullSet.has(it))) { showStatus('這組已經在完整朗讀（含備註）'); return; }
     speakFullSet.clear();
     group.forEach(it => speakFullSet.add(it));
     renderBatchPanel();
@@ -4594,6 +4597,7 @@ function voiceSpeakFull() {
     }
   } else {
     if (!String(item.note || '').trim()) { showStatus('這一項沒有備註'); return; }
+    if (speakFullItem === item || speakFullSet.has(item)) { showStatus('這一項已經在完整朗讀（含備註）'); return; }
     speakFullItem = item;
     showStatus('完整朗讀（含備註）');
   }
