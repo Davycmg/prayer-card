@@ -540,7 +540,7 @@ function renderPeopleTab() {
         pub: pp.assigned ? null : ['人', pp.label]
       });
       if (!pp.assigned) bindPublicToggle(el, '人', pp.label);
-      el.querySelector('.cyc').addEventListener('change', e => changePersonCycle(pp, e.target.value));
+      el.querySelector('.cyc').addEventListener('change', e => setCycleAndComplete(pp, e.target.value, true));
       el.querySelector('.done').addEventListener('click', () => completePerson(pp));
       el.querySelector('.less').addEventListener('click', () => shiftAndComplete(pp, +1, true));
       el.querySelector('.more').addEventListener('click', () => shiftAndComplete(pp, -1, true));
@@ -610,7 +610,7 @@ function renderPublicTab() {
           ? '<div class="pname">' + esc(q.name) + '</div>' + (q.note ? '<div class="meta" style="margin-bottom:6px">' + esc(q.note) + '</div>' : '')
           : '<div class="ptext">' + esc(q.text) + '</div>'
       });
-      el.querySelector('.cyc').addEventListener('change', e => changePublicCycle(q, e.target.value));
+      el.querySelector('.cyc').addEventListener('change', e => setCycleAndComplete(q, e.target.value, 'public'));
       el.querySelector('.done').addEventListener('click', () => completePublic(q));
       el.querySelector('.less').addEventListener('click', () => shiftAndComplete(q, +1, 'public'));
       el.querySelector('.more').addEventListener('click', () => shiftAndComplete(q, -1, 'public'));
@@ -663,6 +663,15 @@ function shiftAndComplete(x, step, kind) { // kind：false＝事項、true＝為
   let i = CYCLES.indexOf(x.cycle);
   if (i === -1) i = CYCLES.indexOf('每週');
   const value = CYCLES[Math.max(0, Math.min(CYCLES.length - 1, i + step))];
+  if (value !== x.cycle) {
+    if (kind === 'public') changePublicCycle(x, value); else if (kind) changePersonCycle(x, value); else changeCycle(x, value);
+  }
+  if (kind === 'public') completePublic(x); else if (kind) completePerson(x); else complete(x);
+}
+
+// 動態牆卡片改週期＝改週期並完成（同 all.html 多方禱告）
+function setCycleAndComplete(x, value, kind) {
+  if (!value) return;
   if (value !== x.cycle) {
     if (kind === 'public') changePublicCycle(x, value); else if (kind) changePersonCycle(x, value); else changeCycle(x, value);
   }
@@ -798,7 +807,7 @@ function renderCard() {
     ta.addEventListener('input', fit);
     bindTextEdit(it, ta);
     bindPublicToggle(el, '事項', it.text);
-    el.querySelector('.cyc').addEventListener('change', e => changeCycle(it, e.target.value));
+    el.querySelector('.cyc').addEventListener('change', e => setCycleAndComplete(it, e.target.value, false));
     el.querySelector('.done').addEventListener('click', () => complete(it));
     el.querySelector('.less').addEventListener('click', () => shiftAndComplete(it, +1, false));
     el.querySelector('.more').addEventListener('click', () => shiftAndComplete(it, -1, false));
