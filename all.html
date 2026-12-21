@@ -3394,23 +3394,10 @@ function buildBatchOrder(items, random) {
     if (!buckets.has(k)) buckets.set(k, []);
     buckets.get(k).push(it);
   });
+  // 湊不滿一組的不跟別的週期混合，就少幾項自成一組（2026-12-21 使用者指定）
   const groups = [];
-  const leftovers = [];
   buckets.forEach((list, k) => {
-    const full = Math.floor(list.length / BATCH_SIZE) * BATCH_SIZE;
-    chunk(list.slice(0, full)).forEach(g => groups.push({ key: k, items: g, label: batchGroupLabel(g[0]) }));
-    leftovers.push(...list.slice(full));
-  });
-  // 3. 湊不滿三項的：同來源、週期相近的排在一起再三項一組
-  const cycleRank = it => {
-    const opts = SOURCE_CONFIG[it.source].cycle.options || [];
-    const i = opts.indexOf(it.cycle);
-    return i === -1 ? 999 : i;
-  };
-  leftovers.sort((a, b) => filterKeyOf(a).localeCompare(filterKeyOf(b)) || cycleRank(a) - cycleRank(b));
-  chunk(leftovers).forEach((g, i) => {
-    const same = g.every(it => keyOf(it) === keyOf(g[0]));
-    groups.push(same ? { key: keyOf(g[0]), items: g, label: batchGroupLabel(g[0]) } : { key: 'mix|' + i, items: g, label: '混合' });
+    chunk(list).forEach(g => groups.push({ key: k, items: g, label: batchGroupLabel(g[0]) }));
   });
 
   // 4. 排組的順序：隨機，但相鄰兩組不同週期（某週期多到不得不連續時才連續）
