@@ -8,7 +8,7 @@ Google Sheets + Apps Script 禱告卡片工具。`.clasp.json`、`.github/workfl
 
 ## 自動發布新版本（2026-11-17 起）
 
-`deploy.yml` 在 push 之後，主要 prayer-card 專案與 dg-network 各自跑 `.github/scripts/redeploy.sh`：用 `clasp deploy -i <部署ID>` 把**編輯器 UI 建立的既有部署**更新到新版本（網址不變；不用 API 新建部署，因為 API 新建的 web app 部署對 `executeAs: USER_DEPLOYING` 有已知的授權限制）。更新後打 `?action=getPrayerProgress` 冒煙測試（最多 4 次、每次隔 10 秒），回的不是正常 JSON 就自動改回原本的版本、workflow 標紅。部署 ID 寫在 `deploy.yml` 的 `MAIN_DEPLOYMENT_ID`／`DG_NETWORK_DEPLOYMENT_ID`；找不到該部署就只 push、跳警告。這次 merge 沒改到該專案的 `.gs/.js/.html/appsscript.json` 就不發布（每次發布用掉一個版本號，每個專案上限 200 個版本，快滿時要到編輯器刪舊版本）；手動執行 workflow（workflow_dispatch）兩個專案一律發布。舊的 `linelog/` 專案不自動發布。
+`deploy.yml` 在 push 之後，主要 prayer-card 專案與 dg-network 各自跑 `.github/scripts/redeploy.sh`：用 `clasp deploy -i <部署ID>` 把**編輯器 UI 建立的既有部署**更新到新版本（網址不變；不用 API 新建部署，因為 API 新建的 web app 部署對 `executeAs: USER_DEPLOYING` 有已知的授權限制）。更新後打 `?action=getPrayerProgress` 冒煙測試（最多 4 次、每次隔 10 秒），回的不是正常 JSON 就自動改回原本的版本、workflow 標紅。部署 ID 寫在 `deploy.yml` 的 `MAIN_DEPLOYMENT_ID`／`DG_NETWORK_DEPLOYMENT_ID`；找不到該部署就只 push、跳警告。這次 merge 沒改到該專案用得到的檔案就不發布：主專案只看根目錄的 `.gs`、`appsscript.json` 和 `doGet` 會服務的 `query.html`／`add-item.html`（2026-12-22 起；index／home／all／person 等 GitHub Pages 頁面不再觸發發布，`doGet` 多服務新的 html 時要加進 `deploy.yml` 的清單），dg-network 看 `.gs/.js/.html/appsscript.json`（每次發布用掉一個版本號，每個專案上限 200 個版本，快滿時要到編輯器刪舊版本）；手動執行 workflow（workflow_dispatch）兩個專案一律發布。舊的 `linelog/` 專案不自動發布。
 
 所以下面各段寫的「要手動發布新版本才生效」，現在 merge 後等 workflow 跑完（約 1～2 分鐘）就生效；workflow 紅字時再看 Actions 的 log。例外：新增了需要新授權範圍的功能（例如第一次用 `UrlFetchApp`），還是要先在編輯器手動執行一次授權，否則冒煙測試可能過、但新功能執行時報授權錯誤。
 
@@ -26,7 +26,7 @@ Google Sheets + Apps Script 禱告卡片工具。`.clasp.json`、`.github/workfl
 
 這幾個根目錄的 `.html` 檔案雖然都會被 `clasp push` 推到同一個 Apps Script 專案裡，但實際被瀏覽的方式分兩種，不要搞混：
 
-1. **Apps Script `doGet` 路由**（`禱告卡部署.gs`）：目前只有 `index.html`（預設，不帶 `page` 參數）、`query.html`（`?page=query`）、`add-item.html`（`?page=add-item`）是透過 Apps Script 部署網址（`.../exec?...`）直接服務的。
+1. **Apps Script `doGet` 路由**（`禱告卡部署.gs`）：目前只有 `query.html`（`?page=query`）、`add-item.html`（`?page=add-item`）是透過 Apps Script 部署網址（`.../exec?...`）直接服務的；不帶 `page` 參數時回 JSON API，`index.html` 走 GitHub Pages。
 2. **GitHub Pages 靜態網站**：`home.html`、`calendar.html`、`today.html` 這幾個是透過 GitHub Pages 開啟的，網址是 `https://davycmg.github.io/prayer-card/<檔名>.html`（例如 `.../calendar.html`、`.../today.html`）。GitHub Pages 直接從 repo 的 `main` 分支同步靜態檔案，**只要 merge 進 main 就會自動更新**，不需要額外部署步驟（跟 Apps Script 那邊「還要手動發布新版本」不一樣）。這些頁面本身不含資料，開啟後單純用 JS `fetch` 打 Apps Script 部署網址（`API_URL` 常數）當後端 API 抓資料、寫資料。
 
 新增這類「純前端＋打 API」的新頁面時，兩件事都要做：檔案本身推到 Apps Script 專案（`clasp push`，走 workflow 自動做）、以及讓它同時存在於 `main` 分支給 GitHub Pages 抓（同一份檔案，不用另外處理，只是要記得 merge 進 main 才會生效）。
