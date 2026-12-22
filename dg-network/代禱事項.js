@@ -469,7 +469,7 @@ const NOTE_ITEM_SHARE_KEY_ = 'NOTE_ITEM_SHARE_TOKENS';
 // 帶 k 時允許的 action（本人頁用得到的）；其他（名單、群組、進 all.html…）一律拒絕
 const NOTE_ITEM_TOKEN_ACTIONS_ = ['getNoteItems', 'addNoteItem', 'completeNoteItem', 'setNoteItemCycle', 'renameNoteItem', 'deleteNoteItem',
   'getPrayPeople', 'completePrayPerson', 'setPrayPersonCycle', 'addPrayPerson', 'removePrayPerson', // 👥 為人禱告（自禱名單.js）
-  'getPublicPrayers', 'setPublicPrayer', 'completePublicPrayer', 'setPublicPrayerCycle', // 📢 公禱（公禱.js）
+  'getPublicPrayers', 'setPublicPrayer', 'completePublicPrayer', 'setPublicPrayerCycle', 'updatePushPublicText', // 📢 公禱（公禱.js）
   'getAssignedPrayers']; // 指定代禱：只能看指定給自己的（指定／取消只有管理者）
 function getNoteItemShareTokens_() {
   try {
@@ -571,6 +571,7 @@ function handleNoteItemApi_(e, action) {
     case 'setPublicPrayer': return setPublicPrayer_(p.name, p.kind, p.text, p.on);
     case 'completePublicPrayer': return completePublicPrayer_(p.name, p.id);
     case 'setPublicPrayerCycle': return setPublicPrayerCycle_(p.name, p.id, p.value);
+    case 'updatePushPublicText': return updatePushPublicText_(p.name, p.id, p.value);
     case 'getAssignedPrayers': return getAssignedPrayers_(p.name);
     case 'assignPrayerPerson': return assignPrayerPerson_(p.name, p.target, p.on);
     case 'assignPrayerItem': return assignPrayerItem_(p.name, p.text, p.target, p.on);

@@ -605,11 +605,14 @@ function renderPublicTab() {
     duePublic.forEach(q => {
       const el = postCard(q, {
         avatar: q.owner, title: q.owner,
-        meta: '📢 公禱' + (q.kind === '人' ? '・為人禱告' : ''),
+        meta: '📢 公禱' + (q.kind === '人' ? '・為人禱告' : q.kind === 'push' ? '・來自 PUSH' : ''),
         content: q.kind === '人'
           ? '<div class="pname">' + esc(q.name) + '</div>' + (q.note ? '<div class="meta" style="margin-bottom:6px">' + esc(q.note) + '</div>' : '')
-          : '<div class="ptext">' + esc(q.text) + '</div>'
+          : q.editable
+            ? '<textarea rows="1" class="pushedit">' + esc(q.text) + '</textarea><div class="meta" style="margin:-4px 0 6px">拿掉「公禱」兩個字＝從大家的公禱清掉（會改 PUSH 那一條）</div>'
+            : '<div class="ptext">' + esc(q.text) + '</div>'
       });
+      if (q.editable) bindPushEdit(q, el.querySelector('textarea.pushedit'));
       el.querySelector('.cyc').addEventListener('change', e => setCycleAndComplete(q, e.target.value, 'public'));
       el.querySelector('.done').addEventListener('click', () => completePublic(q));
       el.querySelector('.less').addEventListener('click', () => shiftAndComplete(q, +1, 'public'));
@@ -625,6 +628,36 @@ function renderPublicTab() {
     div.innerHTML = '<div class="main"><div class="t">' + esc(publicTitleOf(x)) + '</div>'
       + '<div class="meta">來自 ' + esc(x.owner) + '・' + esc(x.cycle) + '・' + (x.due ? '今天要禱告' : '下次 ' + esc(x.nextDate)) + '</div></div>';
     lst.appendChild(div);
+  });
+}
+
+// PUSH 公禱改文字（只有 PUSH 主人看得到可編輯框）：離開文字框才送，寫回 PUSH；拿掉「公禱」就從清單收掉
+function bindPushEdit(q, ta) {
+  const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
+  ta.addEventListener('input', fit);
+  requestAnimationFrame(fit);
+  let busy = false;
+  ta.addEventListener('change', () => {
+    if (busy) return;
+    const value = ta.value.trim();
+    if (!value || value === q.text) { ta.value = q.text; fit(); return; }
+    busy = true;
+    ta.disabled = true;
+    showStatus('改 PUSH 文字中…');
+    write({ action: 'updatePushPublicText', name: personName, id: q.id, value })
+      .then(d => {
+        if (d.stillPublic) {
+          q.id = d.id; q.text = d.text;
+          showStatus('已改 PUSH 的文字');
+          ta.disabled = false; busy = false;
+          return;
+        }
+        publicItems = publicItems.filter(x => x !== q);
+        duePublic = duePublic.filter(x => x !== q);
+        showStatus('已拿掉「公禱」，大家的公禱分頁不會再出現這條');
+        if (tab === 'public') dropCard(q, renderPublicTab); else renderTabs();
+      })
+      .catch(e => { ta.disabled = false; busy = false; ta.value = q.text; fit(); showStatus('改文字失敗：' + e.message, true); });
   });
 }
 

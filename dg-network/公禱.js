@@ -115,6 +115,18 @@ function getPublicPrayers_(viewer) {
       lastDate: formatNoteItemDate_(s.thisVal)
     });
   });
+  readPushPublicPrayers_().forEach(pu => {
+    const s = logs[prayPeopleKey_(viewer, pu.id)] || {};
+    items.push({
+      id: pu.id, owner: 'PUSH', kind: 'push', text: pu.text, name: pu.text, note: '',
+      editable: viewer === PUSH_PUBLIC_OWNER_,
+      cycle: s.cycle || PUBLIC_PRAYER_DEFAULT_CYCLE_,
+      ownCycle: !!s.cycle,
+      due: isDueToday_(s.nextVal),
+      nextDate: formatNoteItemDate_(s.nextVal),
+      lastDate: formatNoteItemDate_(s.thisVal)
+    });
+  });
   return { items: items, defaultCycle: PUBLIC_PRAYER_DEFAULT_CYCLE_ };
 }
 
@@ -149,6 +161,7 @@ const ASSIGNED_LINE_SEP_ = '｜';
 
 function requirePublicPrayer_(id) {
   id = noteItemNorm_(id);
+  if (id.indexOf(PUSH_PUBLIC_ID_PREFIX_) === 0) return requirePushPublic_(id);
   const cut = id.indexOf(ASSIGNED_LINE_SEP_);
   const baseId = cut === -1 ? id : id.slice(0, cut);
   const en = readPublicPrayers_(getPublicPrayerSheet_()).filter(x => x.id === baseId)[0];
@@ -330,4 +343,63 @@ function getAssignedPrayers_(viewer) {
     }
   });
   return { items: items };
+}
+
+// ===== PUSH 的公禱（2026-12-22） =====
+// 禱告卡（PUSH 試算表「表單回覆 1」）事項文字裡有「公禱」兩個字的，出現在每個人的「📢 公禱」分頁。
+// 不複製：每次從禱告卡 API 讀（getItemsByTag&tag=公禱，快取 5 分鐘），PUSH 那列刪掉或文字拿掉「公禱」就自動消失。
+// 卡片代碼＝PUSH_PUBLIC_ID_PREFIX_＋事項文字（「公禱紀錄」B 欄），每個人各自完成、各自週期；文字改了日期會重新算。
+// 只有 PUSH 的主人（PUSH_PUBLIC_OWNER_）自己的自禱頁／個人頁能改文字（updatePushPublicText，寫回 PUSH）。
+const PUSH_PUBLIC_API_URL_ = 'https://script.google.com/macros/s/AKfycbyaeqMjoNHYhTSMeu6uTCHipau8egCa72-SOWIARZJ-85GE82Bc0Audu62lQS8IEgxmyw/exec';
+const PUSH_PUBLIC_WORD_ = '公禱';
+const PUSH_PUBLIC_OWNER_ = '郭大衛';
+const PUSH_PUBLIC_ID_PREFIX_ = 'push' + ASSIGNED_LINE_SEP_;
+const PUSH_PUBLIC_CACHE_KEY_ = 'PUSH_PUBLIC_V1';
+
+function readPushPublicPrayers_(fresh) {
+  const cache = CacheService.getScriptCache();
+  if (!fresh) {
+    const hit = cache.get(PUSH_PUBLIC_CACHE_KEY_);
+    if (hit) { try { return JSON.parse(hit); } catch (e) {} }
+  }
+  try {
+    const url = PUSH_PUBLIC_API_URL_ + '?action=getItemsByTag&all=true&tag=' + encodeURIComponent(PUSH_PUBLIC_WORD_);
+    const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+    const d = JSON.parse(res.getContentText());
+    const seen = {};
+    const list = (d.items || []).map(x => ({ row: x.row, text: noteItemNorm_(x.text) }))
+      .filter(x => x.text && x.text.indexOf(PUSH_PUBLIC_WORD_) !== -1 && !seen[x.text] && (seen[x.text] = true))
+      .map(x => ({ id: PUSH_PUBLIC_ID_PREFIX_ + x.text, row: x.row, text: x.text }));
+    cache.put(PUSH_PUBLIC_CACHE_KEY_, JSON.stringify(list), 300);
+    return list;
+  } catch (err) {
+    console.log('讀 PUSH 公禱失敗：' + err);
+    return [];
+  }
+}
+
+function requirePushPublic_(id) {
+  let pu = readPushPublicPrayers_().filter(x => x.id === id)[0];
+  if (!pu) pu = readPushPublicPrayers_(true).filter(x => x.id === id)[0];
+  if (!pu) throw new Error('這則 PUSH 公禱已經不在了，請重新整理');
+  return { id: pu.id, owner: 'PUSH', kind: 'push', text: pu.text, row: pu.row };
+}
+
+// 改 PUSH 公禱的文字（寫回 PUSH）：拿掉「公禱」兩個字＝從大家的公禱分頁清掉
+function updatePushPublicText_(viewer, id, value) {
+  viewer = noteItemNorm_(viewer);
+  if (viewer !== PUSH_PUBLIC_OWNER_) throw new Error('只有' + PUSH_PUBLIC_OWNER_ + '能改 PUSH 的公禱');
+  const text = noteItemNorm_(value);
+  if (!text) throw new Error('文字不能空白');
+  const pu = requirePushPublic_(noteItemNorm_(id));
+  if (text === pu.text) return { success: true, id: pu.id, text: text, stillPublic: true };
+  const url = PUSH_PUBLIC_API_URL_ + '?action=updateTextByRow&row=' + pu.row
+    + '&expect=' + encodeURIComponent(pu.text) + '&value=' + encodeURIComponent(text);
+  const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+  let d;
+  try { d = JSON.parse(res.getContentText()); } catch (e) { throw new Error('PUSH 沒有回應，請稍後再試'); }
+  if (d && d.error) throw new Error('PUSH 改文字失敗：' + d.error);
+  CacheService.getScriptCache().remove(PUSH_PUBLIC_CACHE_KEY_);
+  const stillPublic = text.indexOf(PUSH_PUBLIC_WORD_) !== -1;
+  return { success: true, id: stillPublic ? PUSH_PUBLIC_ID_PREFIX_ + text : '', text: text, stillPublic: stillPublic };
 }
