@@ -1286,9 +1286,33 @@ function extractQuotedWords_(text, set) {
   }
 }
 
+// 引號標籤記憶（2026-12-22）：某個詞被引號包過一次，就記在指令碼屬性 QUOTED_TAG_MEMORY_KEY_；
+// 之後就算加引號的那條刪掉或拿掉引號，只要還有任何一條事項文字含這個詞（不管有沒有引號），標籤都留著；
+// 所有事項文字都不再含這個詞，才從記憶拿掉。
+const QUOTED_TAG_MEMORY_KEY_ = 'QUOTED_TAG_MEMORY';
+
 function collectQuotedWords_(textValues) {
   const set = new Set();
   textValues.forEach(row => extractQuotedWords_(row[0], set));
+  try {
+    const props = PropertiesService.getScriptProperties();
+    let memory = [];
+    try { memory = JSON.parse(props.getProperty(QUOTED_TAG_MEMORY_KEY_) || '[]'); } catch (e) { memory = []; }
+    if (!Array.isArray(memory)) memory = [];
+    const texts = textValues.map(row => cellText_(row[0]).toLowerCase());
+    memory.forEach(w => {
+      w = String(w || '').trim();
+      if (!w || set.has(w) || DEPRECATED_QUOTED_WORDS_.indexOf(w) !== -1) return;
+      const lw = w.toLowerCase();
+      if (texts.some(t => t.indexOf(lw) !== -1)) set.add(w);
+    });
+    const next = Array.from(set).sort();
+    if (JSON.stringify(next) !== JSON.stringify(memory.slice().sort())) {
+      props.setProperty(QUOTED_TAG_MEMORY_KEY_, JSON.stringify(next));
+    }
+  } catch (err) {
+    console.log('引號標籤記憶讀寫失敗：' + err);
+  }
   return set;
 }
 
