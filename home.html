@@ -262,6 +262,27 @@
     text-align: center;
     font-family: inherit;
   }
+  .hl-slots {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 14px 0;
+    font-size: 14px;
+    color: var(--text-sub);
+  }
+  .hl-fill-btn {
+    padding: 8px 14px;
+    border: 1px solid var(--purple);
+    border-radius: 10px;
+    background: white;
+    color: var(--purple);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .hl-fill-btn:disabled { opacity: 0.45; cursor: default; }
   .panel-actions {
     display: flex;
     gap: 8px;
@@ -392,6 +413,10 @@
   <h3>⚙️ 今天的 Highlight 設定</h3>
   <div class="hl-group-title">⭐ Highlight（參加抽籤；點兩下移回候選區）</div>
   <div id="highlightInputs" class="hl-grid"></div>
+  <div class="hl-slots">
+    <span class="hl-slots-text" data-from="form"></span>
+    <button type="button" class="hl-fill-btn" data-from="form">🎲 補足 Highlight</button>
+  </div>
   <div class="hl-group-title">📝 候選區（不抽籤，先記著；點兩下移到上面參加抽籤、點三下輸出到 PUSH 並從候選區拿掉）</div>
   <div id="highlightCandidateInputs" class="hl-grid hl-candidates"></div>
   <div id="highlightMoveStatus" class="hl-move-status"></div>
@@ -429,6 +454,10 @@
     <button type="button" class="panel-btn secondary" id="highlightToCandBtn">📝 移到候選區</button>
     <button type="button" class="panel-btn secondary" id="highlightToPushBtn">📤 移到 PUSH</button>
     <button type="button" class="panel-btn secondary" id="highlightDeleteBtn">🗑 完全刪除</button>
+  </div>
+  <div class="hl-slots">
+    <span class="hl-slots-text" data-from="card"></span>
+    <button type="button" class="hl-fill-btn" data-from="card">🎲 補足 Highlight</button>
   </div>
 </div>
 
@@ -731,6 +760,47 @@ function compactInputs(selector) {
 function compactHighlightForm() {
   compactInputs('.hl-item-input');
   compactInputs('.hl-candidate-input');
+  renderHighlightSlots();
+}
+
+function highlightFormOpen() {
+  return document.getElementById('highlightSettings').style.display === 'block';
+}
+
+// 可以補進 Highlight 的候選：跟 Highlight 重複的不算
+function fillableCandidates(settings) {
+  const items = compactTexts(settings.items);
+  return Array.from(new Set(compactTexts(settings.candidates))).filter(t => !items.includes(t));
+}
+
+// 「目前 Highlight N 個，還有 M 個空格」＋補足按鈕：計時卡片看已存的設定，設定面板看正在編輯的格子
+function renderHighlightSlots() {
+  const saved = loadHighlightSettings();
+  const form = highlightFormOpen() ? readHighlightForm() : saved;
+  document.querySelectorAll('.hl-slots-text').forEach(el => {
+    const settings = el.dataset.from === 'form' ? form : saved;
+    const items = compactTexts(settings.items).length;
+    const empty = HIGHLIGHT_MAX - 1 - items;
+    el.textContent = `目前 Highlight ${items + (settings.googleTask ? 1 : 0)} 個，` + (empty ? `還有 ${empty} 個空格` : '已經滿了');
+    el.parentElement.querySelector('.hl-fill-btn').disabled = !empty || !fillableCandidates(settings).length;
+  });
+}
+
+// 補足 Highlight（2026-12-22）：從候選區隨機抽，補到沒有空格或候選用完，抽中的從候選區拿掉。回傳新設定和抽中的文字
+function fillHighlightFromCandidates(settings) {
+  const items = compactTexts(settings.items);
+  const pool = fillableCandidates(settings);
+  const picked = [];
+  while (pool.length && items.length + picked.length < HIGHLIGHT_MAX - 1) {
+    picked.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  }
+  return {
+    picked: picked,
+    settings: Object.assign({}, settings, {
+      items: items.concat(picked),
+      candidates: compactTexts(settings.candidates).filter(t => !picked.includes(t))
+    })
+  };
 }
 
 function loadHighlightSettings() {
@@ -787,6 +857,7 @@ function highlightPool(settings) {
 function renderHighlightSummary() {
   const settings = loadHighlightSettings();
   const pool = highlightPool(settings);
+  renderHighlightSlots();
   document.getElementById('highlightSummary').textContent = pool.length
     ? pool.join('、') + `（每次 ${settings.minutes} 分鐘）`
     : '還沒設定，先按下方「今天的 Highlight 設定」輸入';
@@ -848,6 +919,7 @@ function openHighlightSettings() {
   document.getElementById('highlightMoveStatus').textContent = '';
   document.getElementById('highlightMinutes').value = settings.minutes;
   document.getElementById('highlightSettings').style.display = 'block';
+  renderHighlightSlots();
   document.getElementById('highlightSettings').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -951,6 +1023,10 @@ function removeCandidate(candInput) {
 
 function collectHighlightForm() {
   compactHighlightForm();
+  return readHighlightForm();
+}
+
+function readHighlightForm() {
   return {
     googleTask: document.getElementById('highlightGoogleTaskCheck').checked,
     items: Array.from(document.querySelectorAll('.hl-item-input')).map(el => el.value.trim()),
@@ -982,6 +1058,49 @@ function moveCandidateToHighlight(candInput) {
   }
   saveHighlightFormNow(status);
 }
+
+function writeHighlightForm(settings) {
+  [['.hl-item-input', settings.items], ['.hl-candidate-input', settings.candidates]].forEach(([selector, texts]) => {
+    document.querySelectorAll(selector).forEach((el, i) => { el.value = texts[i] || ''; });
+  });
+  renderHighlightSlots();
+}
+
+// 設定面板開著時一律以面板上的內容來補（跟點兩下搬移一樣，會連同還沒儲存的修改一起存）；
+// 沒開時先抓後端最新的設定再補，免得用舊快取蓋掉別台裝置改過的。
+async function onFillHighlight(from) {
+  const status = document.getElementById(from === 'form' ? 'highlightMoveStatus' : 'highlightStatus');
+  const buttons = document.querySelectorAll('#highlightResult button, .hl-fill-btn, #highlightSettingsSave');
+  buttons.forEach(b => { b.disabled = true; });
+  status.textContent = '補足 Highlight 中...';
+  let latest = null;
+  try {
+    if (!highlightFormOpen()) {
+      latest = (await callHighlightApi({ action: 'getHighlightSettings' })).settings || loadHighlightSettings();
+    }
+    const useForm = highlightFormOpen();
+    const result = fillHighlightFromCandidates(useForm ? readHighlightForm() : latest);
+    if (!result.picked.length) {
+      if (latest) cacheHighlightSettings(latest);
+      status.textContent = '沒有可以補的：Highlight 已經滿了，或候選區沒有其他事項';
+      return;
+    }
+    if (useForm) writeHighlightForm(result.settings);
+    await saveHighlightSettings(result.settings);
+    status.textContent = `✅ 已補進 ${result.picked.length} 個：${result.picked.join('、')}`;
+  } catch (err) {
+    if (latest) cacheHighlightSettings(latest); // 沒存成功，這台裝置也不要先變
+    status.textContent = '補足 Highlight 沒有存成功，請再試一次：' + err.message;
+  } finally {
+    buttons.forEach(b => { b.disabled = false; });
+    renderHighlightSummary();
+  }
+}
+
+document.querySelectorAll('.hl-fill-btn').forEach(btn => {
+  btn.addEventListener('click', () => onFillHighlight(btn.dataset.from));
+});
+document.getElementById('highlightSettings').addEventListener('input', renderHighlightSlots);
 
 document.getElementById('highlightSettingsBtn').addEventListener('click', function (e) {
   e.preventDefault();
@@ -1419,6 +1538,7 @@ async function moveRunningHighlight(to) {
     return;
   } finally {
     buttons.forEach(b => { b.disabled = false; });
+    renderHighlightSlots();
   }
   applyHighlightMoveLocally(text, isTask, toCandidate);
   const now = loadHighlightSession();

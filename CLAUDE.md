@@ -96,6 +96,8 @@ Google Sheets + Apps Script 禱告卡片工具。`.clasp.json`、`.github/workfl
 
 計時卡片「📝 移到候選區」「📤 移到 PUSH」「🗑 完全刪除」（2026-12-22，`moveRunningHighlight()`，前兩顆按一下就移，刪除要 2.5 秒內按兩下、沒有復原、Google Task 時不顯示）：從 Highlight 拿掉、放進候選區（`moveHighlightEntry`）或新增到「表單回覆 1」（`addItem`，週期每月、沒有標籤／備註，再 `removeHighlightEntry`），成功後這段時間記進日曆（結果寫「移到候選區／移到 PUSH／刪除」）、自動抽下一個。Google Task 抽到的待辦：移的是待辦標題，Google Tasks 裡的待辦不動、Google Task 那格也留著；沒抽到待辦時不顯示這兩顆。移失敗就不動、繼續計時；PUSH 已新增但拿掉失敗時再按一次不會重複新增（session 的 `pushed`）。純前端。
 
+「目前 Highlight N 個，還有 M 個空格」＋「🎲 補足 Highlight」（2026-12-22，計時卡片與設定面板都有）：N 含有勾選的 Google Task。按下從候選區隨機抽，補到 12 格滿或候選用完，抽中的從候選區拿掉並立即存檔（`fillHighlightFromCandidates()`）；跟 Highlight 文字重複的候選不抽、留著。設定面板開著時以面板內容為準（連同未儲存的修改一起存），沒開時先抓後端最新設定再補。沒空格或沒候選時按鈕反灰。純前端。
+
 設定面板（2026-11-24）：Highlight 7 格與新增的「📝 候選區」7 格（`candidates`，不參加抽籤、只是先記著，跟設定一起存後端）都改成緊湊排列（同一排並列、不逐行換行，手機會自動折成幾排）。後端 `saveHighlightSettings` 會保存 `candidates`，靠 workflow 自動發布。
 
 候選區 30 格（2026-12-03，`HIGHLIGHT_CANDIDATE_MAX`／`HIGHLIGHT_MAX_CANDIDATES`，每格最多 80 字）。all.html 每種來源的卡片都有「⭐ 進入 Highlight 候選區」按鈕：打禱告卡 action `addHighlightCandidate`（`text`＝卡片文字）放進第一個空格，已在候選區不重複加、30 格滿了回錯誤（ScriptLock）。不提供復原，到首頁設定刪掉即可。首頁要重新整理才會看到新加的候選。
