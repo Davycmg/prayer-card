@@ -425,6 +425,11 @@
     <button type="button" class="panel-btn" data-outcome="有進度">🔜 有進度（抽下一個）</button>
     <button type="button" class="panel-btn secondary hl-again-btn">🔁 同一個事項再 7 分鐘</button>
   </div>
+  <div class="panel-actions" id="highlightMoveActions">
+    <button type="button" class="panel-btn secondary" id="highlightToCandBtn">📝 移到候選區</button>
+    <button type="button" class="panel-btn secondary" id="highlightToPushBtn">📤 移到 PUSH</button>
+    <button type="button" class="panel-btn secondary" id="highlightDeleteBtn">🗑 完全刪除</button>
+  </div>
 </div>
 
 <div id="drawTaskResult" style="display:none; width:100%; max-width:960px; margin-top:16px; background:white; border-radius:16px; box-shadow:0 2px 12px rgba(0,0,0,0.08); padding:20px; text-align:center;">
@@ -1013,6 +1018,7 @@ document.getElementById('highlightSettingsSave').addEventListener('click', async
 });
 
 let highlightTickTimer = null;
+let highlightDeleteTimer = null;
 
 function loadHighlightSession() {
   try { return JSON.parse(localStorage.getItem(HIGHLIGHT_SESSION_KEY) || 'null'); } catch (err) { return null; }
@@ -1102,6 +1108,12 @@ function renderHighlightSession() {
   panel.style.display = 'block';
   document.getElementById('highlightPicked').textContent = '⭐ ' + session.text;
   document.getElementById('highlightPickedSub').textContent = session.sub || '';
+
+  // Google Task 沒抽到待辦時沒有東西可以移
+  document.getElementById('highlightMoveActions').style.display = highlightMoveText(session) ? '' : 'none';
+  // 完全刪除只刪 Highlight 清單裡的事項，不刪 Google Tasks 的待辦
+  document.getElementById('highlightDeleteBtn').style.display = session.text === HIGHLIGHT_GOOGLE_TASK ? 'none' : '';
+  disarmHighlightDelete();
 
   const timerEl = document.getElementById('highlightTimer');
   const running = document.getElementById('highlightRunningActions');
@@ -1294,28 +1306,130 @@ function repeatHighlight() {
   if (!session) return;
   unlockHighlightAudio();
   queueHighlightLog(session, '有進度');
-  saveHighlightSession({ text: session.text, sub: session.sub, minutes: HIGHLIGHT_AGAIN_MINUTES, startMs: Date.now() });
+  saveHighlightSession({ text: session.text, sub: session.sub, minutes: HIGHLIGHT_AGAIN_MINUTES, startMs: Date.now(), pushed: session.pushed });
   document.getElementById('highlightStatus').textContent = '';
   renderHighlightSession();
   flushHighlightLogs();
 }
 
 // 記成有進度，接著自動抽下一個開始計時（提前結束、時間到按「有進度」共用）
-function finishHighlightAndDrawNext() {
+function finishHighlightAndDrawNext(outcome) {
   unlockHighlightAudio();
-  finishHighlight('有進度');
+  finishHighlight(outcome);
   const pool = highlightPool(loadHighlightSettings());
-  if (!pool.length) return;
-  beginHighlight(pool[Math.floor(Math.random() * pool.length)], document.getElementById('highlightDrawBtn'));
+  if (!pool.length) return Promise.resolve();
+  return beginHighlight(pool[Math.floor(Math.random() * pool.length)], document.getElementById('highlightDrawBtn'));
 }
 
-document.getElementById('highlightStopBtn').addEventListener('click', finishHighlightAndDrawNext);
+document.getElementById('highlightStopBtn').addEventListener('click', () => finishHighlightAndDrawNext('有進度'));
 
 document.querySelectorAll('.hl-again-btn').forEach(btn => btn.addEventListener('click', repeatHighlight));
 
 document.querySelectorAll('#highlightOutcomeActions [data-outcome]').forEach(btn => {
-  btn.addEventListener('click', finishHighlightAndDrawNext);
+  btn.addEventListener('click', () => finishHighlightAndDrawNext('有進度'));
 });
+
+// 計時中的事項「移到候選區／移到 PUSH／完全刪除」（2026-12-22）：移過去（或直接刪）、從 Highlight 拿掉，這段時間照樣記進日曆，接著抽下一個。
+// Google Task 抽到的待辦：移的是那個待辦的標題，Google Tasks 裡的待辦本身不動。
+function highlightMoveText(session) {
+  return session.text === HIGHLIGHT_GOOGLE_TASK ? String(session.sub || '').trim() : session.text;
+}
+
+// 後端回「找不到」＝這一項已經不在 Highlight（別處改過，或上次其實成功了），不算失敗
+async function callHighlightRemoval(params) {
+  try {
+    await callHighlightApi(params);
+    return true;
+  } catch (err) {
+    if (/找不到/.test(err.message)) return false;
+    throw err;
+  }
+}
+
+// 把移走的結果反映到本機快取（下一次抽籤就不會再抽到）和正打開的設定面板（免得按儲存又存回去）
+function applyHighlightMoveLocally(text, isTask, toCandidate) {
+  const cand = text.replace(/\s+/g, ' ').trim().slice(0, 80);
+  const settings = loadHighlightSettings();
+  if (!isTask) settings.items = settings.items.filter(t => t !== text);
+  if (toCandidate && !settings.candidates.includes(cand)) settings.candidates.push(cand);
+  cacheHighlightSettings(settings);
+  renderHighlightSummary();
+  if (document.getElementById('highlightSettings').style.display !== 'block') return;
+  if (!isTask) document.querySelectorAll('.hl-item-input').forEach(el => { if (el.value.trim() === text) el.value = ''; });
+  const candInputs = Array.from(document.querySelectorAll('.hl-candidate-input'));
+  const slot = candInputs.find(el => !el.value.trim());
+  if (toCandidate && slot && !candInputs.some(el => el.value.trim() === cand)) slot.value = cand;
+  compactHighlightForm();
+}
+
+// 完全刪除：從 Highlight 拿掉、不放到別處。點兩下才刪，2.5 秒內沒按第二下就取消
+function disarmHighlightDelete() {
+  clearTimeout(highlightDeleteTimer);
+  highlightDeleteTimer = null;
+  const btn = document.getElementById('highlightDeleteBtn');
+  btn.textContent = '🗑 完全刪除';
+  btn.style.cssText = btn.style.display === 'none' ? 'display:none' : '';
+}
+
+function onHighlightDeleteClick() {
+  if (highlightDeleteTimer) {
+    disarmHighlightDelete();
+    moveRunningHighlight('delete');
+    return;
+  }
+  const btn = document.getElementById('highlightDeleteBtn');
+  btn.textContent = '🗑 再按一次刪除';
+  btn.style.cssText = 'background:#c62828; border-color:#c62828; color:white;';
+  highlightDeleteTimer = setTimeout(disarmHighlightDelete, 2500);
+}
+
+// to：'cand'（候選區）／'push'（PUSH）／'delete'（完全刪除）
+async function moveRunningHighlight(to) {
+  const session = loadHighlightSession();
+  const text = session && highlightMoveText(session);
+  if (!text) return;
+  unlockHighlightAudio();
+  const isTask = session.text === HIGHLIGHT_GOOGLE_TASK;
+  const toCandidate = to === 'cand';
+  const doing = { cand: '移到候選區', push: '移到 PUSH', delete: '刪除' }[to];
+  if (to === 'delete' && isTask) return;
+  const status = document.getElementById('highlightStatus');
+  const buttons = document.querySelectorAll('#highlightResult button');
+  buttons.forEach(b => { b.disabled = true; });
+  status.textContent = `${doing}中...`;
+  try {
+    if (toCandidate) {
+      const moved = !isTask && await callHighlightRemoval({ action: 'moveHighlightEntry', kind: 'item', expect: text });
+      if (!moved) await callHighlightApi({ action: 'addHighlightCandidate', text: text });
+    } else {
+      if (to === 'push' && !session.pushed) { // 已新增過、只差從 Highlight 拿掉的，再按一次不重複新增
+        const data = await callHighlightApi({ action: 'addItem', text: text, cycle: 'M每月', note: '', tag: '' });
+        if (data.success === false) throw new Error('新增失敗');
+        session.pushed = true;
+        const current = loadHighlightSession();
+        if (current && current.startMs === session.startMs) saveHighlightSession(Object.assign(current, { pushed: true }));
+        setTimeout(() => { if (recentEditingIndex === -1) loadRecentItems(); }, 500);
+      }
+      if (!isTask) await callHighlightRemoval({ action: 'removeHighlightEntry', kind: 'item', index: '', expect: text });
+    }
+  } catch (err) {
+    status.textContent = to === 'push' && session.pushed
+      ? '已新增到 PUSH，但從 Highlight 拿掉失敗，請再按一次：' + err.message
+      : `${doing}失敗，沒有變動：` + err.message;
+    return;
+  } finally {
+    buttons.forEach(b => { b.disabled = false; });
+  }
+  applyHighlightMoveLocally(text, isTask, toCandidate);
+  const now = loadHighlightSession();
+  if (!now || now.startMs !== session.startMs) return; // 等待期間已經換成別的了
+  await finishHighlightAndDrawNext(doing);
+  status.textContent = `✅「${text}」已${doing}`;
+}
+
+document.getElementById('highlightToCandBtn').addEventListener('click', () => moveRunningHighlight('cand'));
+document.getElementById('highlightToPushBtn').addEventListener('click', () => moveRunningHighlight('push'));
+document.getElementById('highlightDeleteBtn').addEventListener('click', onHighlightDeleteClick);
 
 renderHighlightSummary();
 renderHighlightSession();
