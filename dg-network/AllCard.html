@@ -1170,8 +1170,16 @@ async function speakOnePassBrowser(text, passNo) {
   let spokenMs = 0;
   for (const piece of pieces) {
     if (autoPlayInterrupted || !autoPlayActive) break;
-    const ms = await speakUtterOnce(piece);
-    if (ms < 0) break;
+    let ms = await speakUtterOnce(piece);
+    for (let t = 0; ms < 0 && t < 2 && !autoPlayInterrupted && autoPlayActive; t++) {
+      await new Promise(r => setTimeout(r, 500));
+      if (autoPlayInterrupted || !autoPlayActive) break;
+      ms = await speakUtterOnce(piece);
+    }
+    if (ms < 0) {
+      if (!autoPlayInterrupted && autoPlayActive) speakBroken = true;
+      return false; // 沒唸完整張，不能算唸過
+    }
     spokenMs += ms;
   }
   return spokenMs >= SPEAK_MIN_MS;
@@ -1412,8 +1420,11 @@ function scheduleZephyrPrefetch() {
 // 2026-11-20 跟「朗讀時聽語音指令」一起用時：Android 每次重開語音辨識都會搶一下音訊（藍牙切通話模式），
 // 正在播的音檔會被系統暫停（沒有 ended、也沒有 error）、或 play() 被拒絕，連禱就停住或中斷。
 // 現在：被系統暫停就自動接著播（最多 8 次）、play() 被拒絕先重試 3 次；看門狗依剩餘長度重算。
-function playClip(url) {
+// 2026-12-22 中途斷掉（還沒播到尾）一律回 -1，並把播到第幾秒記在 clipStoppedAt，由 playClipFully 從那裡接著播。
+let clipStoppedAt = 0;
+function playClip(url, fromSec) {
   return new Promise((resolve) => {
+    let lastPausePos = -1;
     let startedAt = 0;
     let isDone = false;
     let resumeTries = 0;
@@ -1423,15 +1434,21 @@ function playClip(url) {
       if (isDone) return;
       isDone = true;
       clearTimeout(guard);
-      zephyrAudioEl.onplaying = zephyrAudioEl.onended = zephyrAudioEl.onerror = zephyrAudioEl.onpause = null;
+      clipStoppedAt = startedAt ? (zephyrAudioEl.currentTime || 0) : (fromSec || 0);
+      zephyrAudioEl.onloadedmetadata = zephyrAudioEl.onplaying = zephyrAudioEl.onended = zephyrAudioEl.onerror = zephyrAudioEl.onpause = null;
       stopCurrentClip = null;
       resolve(ok && startedAt ? Date.now() - startedAt : -1);
+    };
+    // 真的播到（接近）結尾才算播完；長度不明時只能相信看門狗
+    const nearEnd = () => {
+      const d = zephyrAudioEl.duration;
+      return zephyrAudioEl.ended || !isFinite(d) || !(d > 0) || zephyrAudioEl.currentTime >= d - 0.6;
     };
     const armGuard = () => {
       clearTimeout(guard);
       const dur = isFinite(zephyrAudioEl.duration) && zephyrAudioEl.duration > 0 ? zephyrAudioEl.duration : 60;
       const left = Math.max(0, dur - (zephyrAudioEl.currentTime || 0));
-      guard = setTimeout(() => { isDone || zephyrAudioEl.pause(); done(true); }, left * 1000 + 5000);
+      guard = setTimeout(() => { const ok = nearEnd(); done(ok); zephyrAudioEl.pause(); }, left * 1000 + 5000);
     };
     const tryPlay = () => {
       if (isDone) return;
@@ -1443,28 +1460,67 @@ function playClip(url) {
       });
     };
     // 看門狗：15 秒都沒開始播就放棄；開始播後超過剩餘長度＋5 秒還沒 onended 也當播完（避免卡住）
-    guard = setTimeout(() => { zephyrAudioEl.pause(); done(false); }, 15000);
+    guard = setTimeout(() => { done(false); zephyrAudioEl.pause(); }, 15000);
     zephyrAudioEl.onplaying = () => {
       if (!startedAt) startedAt = Date.now();
+      playTries = 0;
       armGuard();
     };
     zephyrAudioEl.onpause = () => {
       if (isDone || zephyrAudioEl.ended) return;
       // 不是我們自己停的（stopCurrentClip／看門狗都會先設 isDone）→ 系統搶走音訊，稍後接著播
       clearTimeout(guard);
-      if (++resumeTries > 8) { done(true); return; }
-      guard = setTimeout(() => { done(startedAt > 0); }, 15000);
+      // 有往前播就重新計次；一直停在同一個地方才放棄
+      if (zephyrAudioEl.currentTime > lastPausePos + 1) resumeTries = 0;
+      lastPausePos = zephyrAudioEl.currentTime;
+      if (++resumeTries > 8) { done(nearEnd()); return; }
+      guard = setTimeout(() => { done(nearEnd()); }, 15000);
       setTimeout(tryPlay, 400);
     };
     zephyrAudioEl.onended = () => done(true);
     zephyrAudioEl.onerror = () => done(false);
     stopCurrentClip = () => { done(false); zephyrAudioEl.pause(); };
+    zephyrAudioEl.onloadedmetadata = () => {
+      if (fromSec > 0) { try { zephyrAudioEl.currentTime = fromSec; } catch (e) {} }
+    };
     zephyrAudioEl.src = url;
     tryPlay();
   });
 }
 
+// 2026-12-22 使用者回報：備註唸到第三行就跳到另一個人（偶發）。音檔播到一半被系統中斷時，以前整張直接當結束，
+// 純朗讀模式就換下一張。現在從斷掉的地方接著播（重試 3 次），還是不行這一段改用內建聲音；
+// 都失敗才設 speakBroken，連禱停在這張，不會跳到別人。
+let speakBroken = false;
+async function playClipFully(chunk, url) {
+  const stopped = () => autoPlayInterrupted || !autoPlayActive;
+  let from = 0;
+  let total = 0;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const t0 = Date.now();
+    const ms = await playClip(url, from);
+    if (stopped()) return -1;
+    if (ms >= 0) return total + ms;
+    if (clipStoppedAt > from) total += Math.min(Date.now() - t0, (clipStoppedAt - from) * 1000);
+    from = Math.max(0, clipStoppedAt - 1); // 退回 1 秒，接得起來
+    if (attempt === 3) break;
+    showStatus('朗讀被中斷，從斷掉的地方接著唸…');
+    await new Promise(r => setTimeout(r, 800));
+    if (stopped()) return -1;
+    // 音檔網址可能已經失效，重新拿一次（IndexedDB 有存就不會再打後端）
+    zephyrClipCache.delete(TTS_VOICE + '|' + chunk);
+    try { url = await getZephyrClip(chunk, true); } catch (e) {}
+    if (stopped()) return -1;
+  }
+  const ok = await speakOnePassBrowser(chunk, null);
+  if (stopped()) return -1;
+  if (ok || (window.speechSynthesis && !speakBroken)) return total + SPEAK_MIN_MS; // 很短的段落唸完也不到 800ms
+  if (!stopped()) speakBroken = true;
+  return -1;
+}
+
 async function speakOnePass(text, passNo) {
+  speakBroken = false;
   if (!text || !text.trim()) return false;
   if (zephyrDisabled) return speakOnePassBrowser(text, passNo);
   const chunks = splitForTts(text);
@@ -1499,15 +1555,15 @@ async function speakOnePass(text, passNo) {
       if (autoPlayInterrupted || !autoPlayActive) return false;
       if (zephyrDisabled) {
         const ok = await speakOnePassBrowser(chunks.slice(i).join(''), null); // 遍數已經先唸過
-        return ok || playedMs >= SPEAK_MIN_MS;
+        return !speakBroken && (ok || playedMs >= SPEAK_MIN_MS);
       }
       // 只有這一段改用內建聲音，後面的段落照樣用 Zephyr
       if (await speakOnePassBrowser(chunks[i], null)) playedMs += SPEAK_MIN_MS;
-      if (autoPlayInterrupted || !autoPlayActive) return false;
+      if (speakBroken || autoPlayInterrupted || !autoPlayActive) return false;
       continue;
     }
     if (autoPlayInterrupted || !autoPlayActive) return false;
-    const ms = await playClip(url);
+    const ms = await playClipFully(chunks[i], url);
     if (ms < 0) return false;
     playedMs += ms;
   }
@@ -1576,7 +1632,7 @@ async function runAutoPlay() {
         if (!autoPlayActive) return;
         el.speakBtn.textContent = `⏹ 停止朗讀（${i + 1}/${repeatCount}）`;
         if (!(await speakOnePass(speakTextOfCard(), i + 1))) spokeOk = false;
-        if (autoPlayInterrupted) break;
+        if (autoPlayInterrupted || speakBroken) break;
       }
       if (!autoPlayActive) return;
       if (autoPlayInterrupted) {
@@ -1584,7 +1640,7 @@ async function runAutoPlay() {
         await new Promise(r => setTimeout(r, 300));
         continue;
       }
-      if (!spokeOk && !isPureMode) { stop('朗讀沒有正常播出，已停止連禱（這項沒有標記完成）', true); return; }
+      if (speakBroken || (!spokeOk && !isPureMode)) { stop('朗讀沒有正常播出，已停止連禱（這項沒有標記完成）', true); return; }
 
       const item = viewItems[cachePos];
       if (isPureMode) {
