@@ -419,9 +419,11 @@
   <div id="highlightStatus" class="hl-sub"></div>
   <div class="panel-actions" id="highlightRunningActions">
     <button type="button" class="panel-btn secondary" id="highlightStopBtn">⏹ 提前結束（有進度，抽下一個）</button>
+    <button type="button" class="panel-btn hl-again-btn">🔁 同一個事項再 7 分鐘</button>
   </div>
   <div class="panel-actions" id="highlightOutcomeActions" style="display:none;">
     <button type="button" class="panel-btn" data-outcome="有進度">🔜 有進度（抽下一個）</button>
+    <button type="button" class="panel-btn secondary hl-again-btn">🔁 同一個事項再 7 分鐘</button>
   </div>
 </div>
 
@@ -709,6 +711,7 @@ const HIGHLIGHT_SETTINGS_KEY = 'homeHtml_highlightSettings';
 const HIGHLIGHT_SESSION_KEY = 'homeHtml_highlightSession';
 const HIGHLIGHT_MAX = 12; // 第 1 個固定是 Google Task（2026-12-04 從 7 改 12）
 const HIGHLIGHT_CANDIDATE_MAX = 30; // 候選區：只是先記著，不參加抽籤（2026-12-03 從 7 改 30）
+const HIGHLIGHT_AGAIN_MINUTES = 7; // 「同一個事項再 7 分鐘」固定 7 分鐘，不看設定的分鐘數
 const HIGHLIGHT_GOOGLE_TASK = 'Google Task';
 
 // 自動補位（2026-12-07）：空格一律往後擠，不會東空一格西空一格
@@ -1269,6 +1272,13 @@ document.getElementById('highlightPickCancel').addEventListener('click', functio
 function finishHighlight(outcome) {
   const session = loadHighlightSession();
   if (!session) return;
+  queueHighlightLog(session, outcome);
+  saveHighlightSession(null);
+  renderHighlightSession();
+  flushHighlightLogs();
+}
+
+function queueHighlightLog(session, outcome) {
   const logs = loadHighlightPendingLogs();
   logs.push({
     text: session.text + (session.sub ? '：' + session.sub : ''),
@@ -1276,7 +1286,16 @@ function finishHighlight(outcome) {
     eventId: session.eventId // 舊版開始計時就建好事件的，沿用它，不重複建立
   });
   saveHighlightPendingLogs(logs);
-  saveHighlightSession(null);
+}
+
+// 這段記成有進度，同一個事項（Google Task 抽到的也是同一個待辦）馬上再計時 7 分鐘
+function repeatHighlight() {
+  const session = loadHighlightSession();
+  if (!session) return;
+  unlockHighlightAudio();
+  queueHighlightLog(session, '有進度');
+  saveHighlightSession({ text: session.text, sub: session.sub, minutes: HIGHLIGHT_AGAIN_MINUTES, startMs: Date.now() });
+  document.getElementById('highlightStatus').textContent = '';
   renderHighlightSession();
   flushHighlightLogs();
 }
@@ -1292,7 +1311,9 @@ function finishHighlightAndDrawNext() {
 
 document.getElementById('highlightStopBtn').addEventListener('click', finishHighlightAndDrawNext);
 
-document.querySelectorAll('#highlightOutcomeActions button').forEach(btn => {
+document.querySelectorAll('.hl-again-btn').forEach(btn => btn.addEventListener('click', repeatHighlight));
+
+document.querySelectorAll('#highlightOutcomeActions [data-outcome]').forEach(btn => {
   btn.addEventListener('click', finishHighlightAndDrawNext);
 });
 

@@ -92,6 +92,8 @@ Google Sheets + Apps Script 禱告卡片工具。`.clasp.json`、`.github/workfl
 
 取代原本首頁的「今日待辦禱告」卡片（today.html 連結移到下方按鈕列）。「設定」（在頁面下方按鈕列）可輸入最多 7 個 Highlight（第 1 個固定是 Google Task，可取消勾選）和每次計時分鐘數，存在後端 PropertiesService（action `getHighlightSettings`／`saveHighlightSettings`，各裝置同步；頁面載入時抓最新的，localStorage `homeHtml_highlightSettings` 只當快取）。卡片上兩個按鈕：「指定」自己選一個、「Highlight 抽籤」隨機抽一個（抽到 Google Task 會再從預設清單未完成待辦隨機抽一個），開始倒數計時；時間到後只有「有進度」一個按鈕（2026-11-17 拿掉「沒做到」），「提前結束」也直接視為有進度；兩者按下後都會自動再抽下一個 Highlight 開始計時，**按下有進度／提前結束按鈕時才**記錄到「隨機抽待辦任務」同一個日曆（`DRAW_TASK_CALENDAR_ID`），結束時間＝按下按鈕的時間。記錄放背景做（不用等就能再抽）：先存進 localStorage `homeHtml_highlightPendingLogs`，再依序呼叫 `startHighlightSession`（建事件）＋`finishHighlightSession`（回填結束時間和結果），失敗的下次打開首頁自動重送（已建好的事件 ID 會存著，不會重複建）。計時中狀態存在 `homeHtml_highlightSession`，重新整理頁面可接續。
 
+「🔁 同一個事項再 7 分鐘」（2026-12-22，計時中與時間到都有）：目前這段照樣記成有進度寫進日曆，同一個事項（抽到的 Google Task 待辦也不換）馬上重新計時，固定 7 分鐘（`HIGHLIGHT_AGAIN_MINUTES`，不看設定的分鐘數）。純前端。
+
 設定面板（2026-11-24）：Highlight 7 格與新增的「📝 候選區」7 格（`candidates`，不參加抽籤、只是先記著，跟設定一起存後端）都改成緊湊排列（同一排並列、不逐行換行，手機會自動折成幾排）。後端 `saveHighlightSettings` 會保存 `candidates`，靠 workflow 自動發布。
 
 候選區 30 格（2026-12-03，`HIGHLIGHT_CANDIDATE_MAX`／`HIGHLIGHT_MAX_CANDIDATES`，每格最多 80 字）。all.html 每種來源的卡片都有「⭐ 進入 Highlight 候選區」按鈕：打禱告卡 action `addHighlightCandidate`（`text`＝卡片文字）放進第一個空格，已在候選區不重複加、30 格滿了回錯誤（ScriptLock）。不提供復原，到首頁設定刪掉即可。首頁要重新整理才會看到新加的候選。
