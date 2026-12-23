@@ -372,7 +372,7 @@ function renderAssignBox() {
   });
 }
 
-let publicItems = [];  // 全部公禱卡片（含這個人自己的週期／日期）
+let publicItems = [];  // 全部公禱卡片（週期／日期＝來源那一條的，大家一樣；mine＝自己是來源，可完成／改週期）
 let duePublic = [];
 let qpos = 0;
 let publicLoaded = false;
@@ -605,7 +605,8 @@ function renderPublicTab() {
     duePublic.forEach(q => {
       const el = postCard(q, {
         avatar: q.owner, title: q.owner,
-        meta: '📢 公禱' + (q.kind === '人' ? '・為人禱告' : q.kind === 'push' ? '・來自 PUSH' : ''),
+        meta: '📢 公禱・來自 ' + esc(q.source || q.owner) + (q.kind === '人' ? '・為人禱告' : ''),
+        readonly: q.mine ? '' : '由' + (q.kind === 'push' ? 'PUSH 的郭大衛' : q.owner) + '完成和改週期',
         content: q.kind === '人'
           ? '<div class="pname">' + esc(q.name) + '</div>' + (q.note ? '<div class="meta" style="margin-bottom:6px">' + esc(q.note) + '</div>' : '')
           : q.editable
@@ -613,10 +614,12 @@ function renderPublicTab() {
             : '<div class="ptext">' + esc(q.text) + '</div>'
       });
       if (q.editable) bindPushEdit(q, el.querySelector('textarea.pushedit'));
-      el.querySelector('.cyc').addEventListener('change', e => setCycleAndComplete(q, e.target.value, 'public'));
-      el.querySelector('.done').addEventListener('click', () => completePublic(q));
-      el.querySelector('.less').addEventListener('click', () => shiftAndComplete(q, +1, 'public'));
-      el.querySelector('.more').addEventListener('click', () => shiftAndComplete(q, -1, 'public'));
+      if (q.mine) {
+        el.querySelector('.cyc').addEventListener('change', e => setCycleAndComplete(q, e.target.value, 'public'));
+        el.querySelector('.done').addEventListener('click', () => completePublic(q));
+        el.querySelector('.less').addEventListener('click', () => shiftAndComplete(q, +1, 'public'));
+        el.querySelector('.more').addEventListener('click', () => shiftAndComplete(q, -1, 'public'));
+      }
       feed.appendChild(el);
     });
     bindFeed(body, () => duePublic);
@@ -626,7 +629,7 @@ function renderPublicTab() {
     const div = document.createElement('div');
     div.className = 'list-item' + (x.due ? ' due' : '');
     div.innerHTML = '<div class="main"><div class="t">' + esc(publicTitleOf(x)) + '</div>'
-      + '<div class="meta">來自 ' + esc(x.owner) + '・' + esc(x.cycle) + '・' + (x.due ? '今天要禱告' : '下次 ' + esc(x.nextDate)) + '</div></div>';
+      + '<div class="meta">來自 ' + esc(x.source || x.owner) + '・' + esc(x.cycle) + '・' + (x.due ? '今天要禱告' : '下次 ' + esc(x.nextDate)) + '</div></div>';
     lst.appendChild(div);
   });
 }
@@ -666,15 +669,28 @@ function completePublic(q) {
   q.due = false;
   showStatus('完成中…');
   if (tab === 'public') dropCard(q, renderPublicTab); else renderTabs();
+  syncOwnSource(q, it => { removeLocal(it); it.due = false; items.push(it); }, pp => { duePeople = duePeople.filter(x => x !== pp); pp.due = false; });
   return write({ action: 'completePublicPrayer', name: personName, id: q.id })
     .then(d => { q.nextDate = d.newDate || ''; showStatus('已完成，下次 ' + (d.newDate || '')); })
     .catch(e => { q.due = true; duePublic.push(q); showStatus('完成失敗：' + e.message, true); renderTabs(); if (tab === 'public') renderPublicTab(); });
+}
+
+// 公禱的來源就是自己的事項／為人禱告：在公禱完成或改週期，自己「多方禱告」「為人禱告」那張也跟著（同一條資料）
+function syncOwnSource(q, onItem, onPerson) {
+  if (!q.mine || q.kind === 'push') return;
+  if (q.kind === '事項') items.filter(it => it.name === q.owner && it.text === q.text).forEach(onItem);
+  else if (typeof people !== 'undefined') people.filter(pp => !pp.assigned && pp.label === q.text).forEach(onPerson);
+}
+// 反過來：在「多方禱告」「為人禱告」完成自己的事項，公禱分頁那張也收起
+function syncPublicDone(kind, text) {
+  publicItems.filter(q => q.mine && q.kind === kind && q.text === text).forEach(q => { q.due = false; duePublic = duePublic.filter(x => x !== q); });
 }
 
 function changePublicCycle(q, value) {
   if (!value) return;
   const old = q.cycle;
   q.cycle = value;
+  syncOwnSource(q, it => { it.cycle = value; it.ownCycle = true; }, pp => { pp.cycle = value; });
   write({ action: 'setPublicPrayerCycle', name: personName, id: q.id, value })
     .then(() => showStatus('週期已改成「' + value + '」'))
     .catch(e => { q.cycle = old; showStatus('改週期失敗：' + e.message, true); });
@@ -685,6 +701,7 @@ function completePerson(pp) {
   pp.due = false;
   showStatus('完成中…');
   if (tab === 'people') dropCard(pp, renderPeopleTab); else renderTabs();
+  if (!pp.assigned) syncPublicDone('人', pp.label);
   return write(pp.assigned ? { action: 'completePublicPrayer', name: personName, id: pp.id }
     : { action: 'completePrayPerson', name: personName, label: pp.label })
     .then(d => { pp.nextDate = d.newDate || ''; showStatus('已完成，下次 ' + (d.newDate || '')); })
@@ -753,15 +770,15 @@ function showShareLink(reset) {
 // 每張卡片自己有完成／更多／更少／週期／朗讀；完成的卡片淡出收起，下面的自動往上補。
 // 朗讀從某張開始一路往下唸，唸到哪張就框起來、捲到畫面中間。
 function postCard(x, o) {
-  // o: { avatar, title, titleHref, meta, content, del, pub:[kind,text] }
+  // o: { avatar, title, titleHref, meta, content, del, pub:[kind,text], readonly:'只能看時的說明（不顯示完成／週期按鈕）' }
   const el = document.createElement('div');
   el.className = 'card post' + (speaking && speakingItem === x ? ' reading' : '');
   el.innerHTML = '<div class="phead"><div class="avatar sm">' + esc(Array.from(o.avatar || '🙏')[0]) + '</div><div style="min-width:0">'
     + (o.titleHref ? '<a class="pt" href="' + o.titleHref + '">' + esc(o.title) + '</a>' : '<div class="pt">' + esc(o.title) + '</div>')
     + '<div class="pm">' + o.meta + '</div></div></div>'
     + o.content
-    + '<div class="pinfo">' + cycleSelectHtml(x.cycle) + (o.pub ? publicToggleHtml(o.pub[0], o.pub[1]).replace('（大家的自禱頁都會出現）', '') : '') + '</div>'
-    + '<div class="pbar"><button class="pa less">🔻 更少</button><button class="pa done">✅ 完成</button><button class="pa more">🔺 更多</button></div>'
+    + '<div class="pinfo">' + (o.readonly ? '<span class="meta">🔁 ' + esc(x.cycle || '') + '・' + esc(o.readonly) + '</span>' : cycleSelectHtml(x.cycle)) + (o.pub ? publicToggleHtml(o.pub[0], o.pub[1]).replace('（大家的自禱頁都會出現）', '') : '') + '</div>'
+    + (o.readonly ? '' : '<div class="pbar"><button class="pa less">🔻 更少</button><button class="pa done">✅ 完成</button><button class="pa more">🔺 更多</button></div>')
     + '<div class="pbar"><button class="pa speak1">🔊 從這裡朗讀</button>' + (o.del ? '<button class="pa del">🗑 刪除</button>' : '') + '</div>';
   x._el = el;
   return el;
@@ -942,6 +959,7 @@ function complete(it) {
   items.push(it);
   showStatus('完成中…');
   if (tab === 'today') dropCard(it, renderCard); else renderPerson();
+  if (it.name === personName) syncPublicDone('事項', it.text);
   return write({ action: 'completeNoteItem', name: it.name, text: it.text })
     .then(d => { it.nextDate = d.newDate || ''; it.lastDate = '今天'; showStatus('已完成，下次 ' + (d.newDate || '')); if (tab === 'all') renderList(); })
     .catch(e => { removeLocal(it); it.due = true; items.push(it); dueItems.push(it); batch.push(it); showStatus('完成失敗：' + e.message, true); renderPerson(); });
