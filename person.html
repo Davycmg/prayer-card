@@ -606,6 +606,7 @@ function renderPublicTab() {
       const el = postCard(q, {
         avatar: q.owner, title: q.owner,
         meta: '📢 公禱・來自 ' + esc(q.source || q.owner) + (q.kind === '人' ? '・為人禱告' : ''),
+        unpub: q.mine,
         readonly: q.mine ? '' : '由' + (q.kind === 'push' ? 'PUSH 的郭大衛' : q.owner) + '完成和改週期',
         content: q.kind === '人'
           ? '<div class="pname">' + esc(q.name) + '</div>' + (q.note ? '<div class="meta" style="margin-bottom:6px">' + esc(q.note) + '</div>' : '')
@@ -615,6 +616,7 @@ function renderPublicTab() {
       });
       if (q.editable) bindPushEdit(q, el.querySelector('textarea.pushedit'));
       if (q.mine) {
+        bindUnpublic(el.querySelector('.unpub'), q);
         el.querySelector('.cyc').addEventListener('change', e => setCycleAndComplete(q, e.target.value, 'public'));
         el.querySelector('.done').addEventListener('click', () => completePublic(q));
         el.querySelector('.less').addEventListener('click', () => shiftAndComplete(q, +1, 'public'));
@@ -661,6 +663,39 @@ function bindPushEdit(q, ta) {
         if (tab === 'public') dropCard(q, renderPublicTab); else renderTabs();
       })
       .catch(e => { ta.disabled = false; busy = false; ta.value = q.text; fit(); showStatus('改文字失敗：' + e.message, true); });
+  });
+}
+
+// 取消公禱（只有來源的人看得到）：點兩下（2.5 秒內）。事項／為人禱告＝取消勾選；
+// PUSH＝把文字裡的「公禱」兩個字（連同包住它的引號）拿掉，寫回 PUSH
+function stripPublicWord(text) {
+  return text.replace(/["“”＂〝〞‟„]?\s*公禱\s*["“”＂〝〞‟„]?/g, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+function bindUnpublic(btn, q) {
+  if (!btn) return;
+  let armed = false, timer = null;
+  btn.addEventListener('click', () => {
+    if (!armed) {
+      armed = true; btn.textContent = '再按一次取消公禱'; btn.style.color = '#c0392b';
+      timer = setTimeout(() => { armed = false; btn.textContent = '📢 取消公禱'; btn.style.color = ''; }, 2500);
+      return;
+    }
+    clearTimeout(timer);
+    btn.disabled = true; btn.textContent = '取消中…';
+    let req;
+    if (q.kind === 'push') {
+      const value = stripPublicWord(q.text);
+      if (!value) { showStatus('拿掉「公禱」後文字是空的，請到 PUSH 直接刪除', true); btn.disabled = false; btn.textContent = '📢 取消公禱'; btn.style.color = ''; armed = false; return; }
+      req = write({ action: 'updatePushPublicText', name: personName, id: q.id, value });
+    } else {
+      req = write({ action: 'setPublicPrayer', name: personName, kind: q.kind, text: q.text, on: '0' });
+    }
+    req.then(() => {
+      publicItems = publicItems.filter(x => x !== q);
+      duePublic = duePublic.filter(x => x !== q);
+      showStatus('已取消公禱，大家的公禱分頁不會再出現這條');
+      if (tab === 'public') dropCard(q, renderPublicTab); else renderTabs();
+    }).catch(e => { armed = false; btn.disabled = false; btn.textContent = '📢 取消公禱'; btn.style.color = ''; showStatus('取消公禱失敗：' + e.message, true); });
   });
 }
 
@@ -779,7 +814,7 @@ function postCard(x, o) {
     + o.content
     + '<div class="pinfo">' + (o.readonly ? '<span class="meta">🔁 ' + esc(x.cycle || '') + '・' + esc(o.readonly) + '</span>' : cycleSelectHtml(x.cycle)) + (o.pub ? publicToggleHtml(o.pub[0], o.pub[1]).replace('（大家的自禱頁都會出現）', '') : '') + '</div>'
     + (o.readonly ? '' : '<div class="pbar"><button class="pa less">🔻 更少</button><button class="pa done">✅ 完成</button><button class="pa more">🔺 更多</button></div>')
-    + '<div class="pbar"><button class="pa speak1">🔊 從這裡朗讀</button>' + (o.del ? '<button class="pa del">🗑 刪除</button>' : '') + '</div>';
+    + '<div class="pbar"><button class="pa speak1">🔊 從這裡朗讀</button>' + (o.unpub ? '<button class="pa unpub">📢 取消公禱</button>' : '') + (o.del ? '<button class="pa del">🗑 刪除</button>' : '') + '</div>';
   x._el = el;
   return el;
 }
