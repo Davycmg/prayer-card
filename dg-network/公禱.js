@@ -11,6 +11,12 @@
 // 指定代禱（2026-12-18）：「公禱」分頁 F 欄「指定給」有姓名的列，不是公禱，而是把某人（B）的某個事項（D）
 // 指定給另一個人（F）：只出現在 F 這個人的自禱頁「👥 為人禱告」分頁，由他各自完成（日期一樣記在「公禱紀錄」）。
 // 只有管理者（?name= 個人頁，不帶 k）能指定／取消。
+//
+// 公禱的週期與完成統一（2026-12-23）：公禱卡片不再每個人各算各的，一律用「來源」那一條自己的週期與日期——
+//   事項＝提出者「代禱事項」分頁那一列（沒紀錄＝自禱頁預設每天、今天出現），
+//   為人禱告＝提出者「自禱名單」那一列，PUSH＝禱告卡「表單回覆 1」那一列（C 週期、E 日期）。
+// 只有來源的人（提出者；PUSH 是 PUSH_PUBLIC_OWNER_）能完成、改週期，完成後大家的公禱分頁一起收起；
+// 其他人只能看、朗讀。「公禱紀錄」分頁現在只給指定代禱用。
 
 const PUBLIC_PRAYER_SHEET_NAME = '公禱';
 const PUBLIC_PRAYER_LOG_SHEET_NAME = '公禱紀錄';
@@ -88,17 +94,19 @@ function publicPrayerAlive_(entry, ctx) {
   return !list || list.indexOf(entry.text) !== -1;
 }
 
-// 全部公禱卡片＋這位禱告者自己的週期／日期
+// 全部公禱卡片＋來源那一條的週期／日期（大家看到的一樣）
 function getPublicPrayers_(viewer) {
   viewer = noteItemNorm_(viewer);
   const entries = readPublicPrayers_(getPublicPrayerSheet_());
-  const logs = viewer ? readPrayPeopleRows_(getPublicPrayerLogSheet_()) : {};
+  const noteRows = readNoteItemRows_(getNoteItemSheet_());
+  const peopleRows = readPrayPeopleRows_(getPrayPeopleSheet_());
   const ctx = {};
   const items = [];
   entries.forEach(en => {
     if (en.target) return; // 指定代禱不是公禱
     if (!publicPrayerAlive_(en, ctx)) return;
-    const s = logs[prayPeopleKey_(viewer, en.id)] || {};
+    const s = (en.kind === '事項' ? noteRows[noteItemKey_(en.owner, en.text)] : peopleRows[prayPeopleKey_(en.owner, en.text)]) || {};
+    const hasNext = s.nextVal !== '' && s.nextVal !== null && s.nextVal !== undefined;
     let name = en.text;
     let note = '';
     if (en.kind === '人') {
@@ -108,23 +116,25 @@ function getPublicPrayers_(viewer) {
     }
     items.push({
       id: en.id, owner: en.owner, kind: en.kind, text: en.text, name: name, note: note,
-      cycle: s.cycle || PUBLIC_PRAYER_DEFAULT_CYCLE_,
-      ownCycle: !!s.cycle,
-      due: isDueToday_(s.nextVal),
-      nextDate: formatNoteItemDate_(s.nextVal),
+      source: en.owner + '的禱告小幫手',
+      mine: !!viewer && viewer === en.owner,
+      cycle: s.cycle || (en.kind === '事項' ? SELF_PRAY_DEFAULT_CYCLE_ : PRAY_PEOPLE_DEFAULT_CYCLE_),
+      due: hasNext ? isDueToday_(s.nextVal) : true,
+      nextDate: hasNext ? formatNoteItemDate_(s.nextVal) : '',
       lastDate: formatNoteItemDate_(s.thisVal)
     });
   });
+  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy/MM/dd');
   readPushPublicPrayers_().forEach(pu => {
-    const s = logs[prayPeopleKey_(viewer, pu.id)] || {};
     items.push({
       id: pu.id, owner: 'PUSH', kind: 'push', text: pu.text, name: pu.text, note: '',
+      source: 'PUSH（' + PUSH_PUBLIC_OWNER_ + '）',
+      mine: viewer === PUSH_PUBLIC_OWNER_,
       editable: viewer === PUSH_PUBLIC_OWNER_,
-      cycle: s.cycle || PUBLIC_PRAYER_DEFAULT_CYCLE_,
-      ownCycle: !!s.cycle,
-      due: isDueToday_(s.nextVal),
-      nextDate: formatNoteItemDate_(s.nextVal),
-      lastDate: formatNoteItemDate_(s.thisVal)
+      cycle: pushCycleName_(pu.cycle),
+      due: !pu.dateText || pu.dateText <= today,
+      nextDate: pu.dateText || '',
+      lastDate: ''
     });
   });
   return { items: items, defaultCycle: PUBLIC_PRAYER_DEFAULT_CYCLE_ };
@@ -174,10 +184,22 @@ function requirePublicPrayer_(id) {
   return { id: id, owner: en.owner, kind: en.kind, text: line, target: en.target };
 }
 
+// 公禱（不是指定代禱）：只有來源的人能完成／改週期，直接改來源那一條
+function requirePublicOwner_(viewer, en) {
+  const owner = en.kind === 'push' ? PUSH_PUBLIC_OWNER_ : en.owner;
+  if (viewer !== owner) throw new Error('這則公禱由' + owner + '完成和改週期');
+}
+
 function completePublicPrayer_(viewer, id) {
   viewer = noteItemNorm_(viewer);
   if (!viewer) throw new Error('找不到禱告者');
   const en = requirePublicPrayer_(id);
+  if (!en.target) {
+    requirePublicOwner_(viewer, en);
+    if (en.kind === 'push') return pushPublicCall_({ action: 'completeByRow', row: en.row, expect: en.text });
+    if (en.kind === '事項') return completeNoteItem_(en.owner, en.text, SELF_PRAY_DEFAULT_CYCLE_);
+    return completePrayPerson_(en.owner, en.text);
+  }
   return withGroupLock_(() => {
     const sheet = getPublicPrayerLogSheet_();
     const s = ensurePrayPeopleRow_(sheet, viewer, en.id);
@@ -205,6 +227,17 @@ function setPublicPrayerCycle_(viewer, id, value) {
   const key = (value || '').toString().trim().toUpperCase();
   const cycle = CYCLE_MAP[key] || noteItemNorm_(value);
   if (!cycle) throw new Error('週期不能空白');
+  if (!en.target) {
+    requirePublicOwner_(viewer, en);
+    if (en.kind === 'push') {
+      const code = Object.keys(CYCLE_MAP).filter(k => CYCLE_MAP[k] === cycle)[0] || PUSH_EXTRA_CYCLE_CODES_[cycle];
+      if (!code) throw new Error('PUSH 沒有「' + cycle + '」這個週期');
+      const d = pushPublicCall_({ action: 'updateCycleByRow', row: en.row, expect: en.text, value: code });
+      return { success: true, cycle: cycle, oldValue: pushCycleName_(d.oldValue || '') };
+    }
+    if (en.kind === '事項') return Object.assign(setNoteItemCycle_(en.owner, en.text, cycle), { cycle: cycle });
+    return setPrayPersonCycle_(en.owner, en.text, cycle);
+  }
   return withGroupLock_(() => {
     const sheet = getPublicPrayerLogSheet_();
     const s = ensurePrayPeopleRow_(sheet, viewer, en.id);
@@ -354,7 +387,24 @@ const PUSH_PUBLIC_API_URL_ = 'https://script.google.com/macros/s/AKfycbyaeqMjoNH
 const PUSH_PUBLIC_WORD_ = '公禱';
 const PUSH_PUBLIC_OWNER_ = '郭大衛';
 const PUSH_PUBLIC_ID_PREFIX_ = 'push' + ASSIGNED_LINE_SEP_;
-const PUSH_PUBLIC_CACHE_KEY_ = 'PUSH_PUBLIC_V1';
+const PUSH_PUBLIC_CACHE_KEY_ = 'PUSH_PUBLIC_V2';
+const PUSH_EXTRA_CYCLE_CODES_ = { '每三年': '3Y', '每十年': '10Y' };
+
+// PUSH 的週期「M每月」→「每月」
+function pushCycleName_(v) {
+  return noteItemNorm_(v).replace(/^[0-9A-Z]+(?=每)/, '') || '每月';
+}
+
+// 打禱告卡 API（完成、改週期），完成後清快取讓大家馬上看到新日期（今日完成數由禱告卡那邊記）
+function pushPublicCall_(params) {
+  const qs = Object.keys(params).map(k => k + '=' + encodeURIComponent(params[k])).join('&');
+  const res = UrlFetchApp.fetch(PUSH_PUBLIC_API_URL_ + '?' + qs, { muteHttpExceptions: true, followRedirects: true });
+  let d;
+  try { d = JSON.parse(res.getContentText()); } catch (e) { throw new Error('PUSH 沒有回應，請稍後再試'); }
+  if (!d || d.error || d.success === false) throw new Error('PUSH 失敗：' + ((d && d.error) || '沒有成功'));
+  CacheService.getScriptCache().remove(PUSH_PUBLIC_CACHE_KEY_);
+  return d;
+}
 
 function readPushPublicPrayers_(fresh) {
   const cache = CacheService.getScriptCache();
@@ -367,9 +417,9 @@ function readPushPublicPrayers_(fresh) {
     const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
     const d = JSON.parse(res.getContentText());
     const seen = {};
-    const list = (d.items || []).map(x => ({ row: x.row, text: noteItemNorm_(x.text) }))
+    const list = (d.items || []).map(x => ({ row: x.row, text: noteItemNorm_(x.text), cycle: noteItemNorm_(x.cycle), dateText: noteItemNorm_(x.dateText) }))
       .filter(x => x.text && x.text.indexOf(PUSH_PUBLIC_WORD_) !== -1 && !seen[x.text] && (seen[x.text] = true))
-      .map(x => ({ id: PUSH_PUBLIC_ID_PREFIX_ + x.text, row: x.row, text: x.text }));
+      .map(x => ({ id: PUSH_PUBLIC_ID_PREFIX_ + x.text, row: x.row, text: x.text, cycle: x.cycle, dateText: x.dateText }));
     cache.put(PUSH_PUBLIC_CACHE_KEY_, JSON.stringify(list), 300);
     return list;
   } catch (err) {
