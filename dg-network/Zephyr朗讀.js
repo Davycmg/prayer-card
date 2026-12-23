@@ -37,6 +37,8 @@ function doPost(e) {
       // share.html「🙏 代禱表單」路徑（2026-12-08）：LINE 長訊息放備註，用 POST 避免網址太長；
       // 跟 GET ?action=addNetworkItem 一樣公開
       result = addNetworkItem_(body.name, body.note, body.cycle);
+    } else if (body.action === 'recordButtonClicks') {
+      result = recordButtonClicks_(body); // all.html 按鍵點擊統計（按鍵統計.js）
     } else {
       result = { error: 'unknown action: ' + body.action };
     }
