@@ -601,6 +601,113 @@
 </div>
 
 <script>
+// ===== 按鍵點擊統計（2026-12-23）=====
+// 每個按鈕、下拉選單、開關被「手指」按一次就加一（語音指令等程式觸發的 isTrusted=false 不算），只記按鍵名稱與次數，
+// 不記卡片內容。先存 localStorage，再批次送到 dg-network（按鍵統計.js），每週一寄報表。
+// 新增按鈕時：有 id 的自動納入；用 JS 產生、沒有 id 的要設 dataset.stat，並加進下面的 DYNAMIC。
+(function () {
+  const STATS_URL = 'https://script.google.com/macros/s/AKfycbxVIblgOu-oH0viw2Poowfda4a_feDaySi0bU5IQzVC_IDbKIm0oOEDhoVaqfmQuBfe/exec';
+  const PENDING_KEY = 'allHtml_btnStats';       // { 日期: { 按鍵: 次數 } }
+  const BATCH_KEY = 'allHtml_btnStatsBatch';    // 送出中的那批 { id, days }，沒收到成功回應就原封不動重送（後端用 id 去重）
+  const FLUSH_DELAY_MS = 60 * 1000;
+  const DYNAMIC = {
+    'batch:complete': '批次：✅ 完成（單項）', 'batch:delete': '批次：🗑 刪除（單項）', 'batch:note': '批次：📖 唸備註／不唸備註',
+    'batch:cycle': '批次：單項改週期', 'batch:allCycle': '批次：整組改週期', 'batch:all': '批次：✅ 整組完成／刪除',
+    'batch:prev': '批次：◀ 上一組', 'batch:next': '批次：下一組 ▶',
+    'oplog:resend': '操作歷程：重送', 'oplog:undo': '操作歷程：復原',
+    'trash:restore': '垃圾桶：↩️ 還原', 'trash:delete': '垃圾桶：永久刪除',
+    'blacklist:remove': 'LINE 黑名單：解除', 'search:check': '關鍵字搜尋：勾選項目',
+    'bless:0': '七重祝福：醫治', 'bless:1': '七重祝福：平安', 'bless:2': '七重祝福：和樂', 'bless:3': '七重祝福：富足',
+    'bless:4': '七重祝福：赦免', 'bless:5': '七重祝福：永生', 'bless:6': '七重祝福：聖靈'
+  };
+  const LABELS = {
+    cycleSelect: '週期（下拉選單）', tagSelect: '標籤（下拉選單）', weekdaySelect: '星期標籤（下拉選單）',
+    saveTagCheckbox: '新增標籤：加入清單（勾選）', addTagBtn: '新增標籤：套用',
+    pureReadToggle: '開關：純朗讀模式', voiceCmdToggle: '開關：朗讀時聽語音指令',
+    batchModeToggle: '開關：批次禱告', randomOrderToggle: '開關：隨機排序',
+    speakBtn2: '🔊 開始朗讀（批次面板下方）', noteItemPersonLink: '🔗 個人禱告頁',
+    closeTrashBtn: '垃圾桶：✕ 關閉', closeSearchBtn: '關鍵字搜尋：✕ 關閉',
+    closeBlacklistBtn: 'LINE 黑名單：✕ 關閉', closeOpLogBtn: '操作歷程：✕ 關閉'
+  };
+  const GROUPS = { filterRow: '篩選：', repeatOptions: '每項朗讀次數：', bibleRepeatOptions: '經文朗讀次數：', batchSizeOptions: '每組幾項：' };
+  const CLICKABLE = 'button, a[href]';
+  const CHANGEABLE = 'select, input[type="checkbox"]';
+
+  function keyOf(node) {
+    if (node.dataset.stat) return node.dataset.stat;
+    if (node.id) return node.id;
+    const v = node.dataset.source || node.dataset.count || node.dataset.size;
+    if (v && node.parentElement && GROUPS[node.parentElement.id]) return node.parentElement.id + ':' + v;
+    return 'other';
+  }
+  // 名稱在頁面剛載入時就記下來：之後按鈕文字會變（「再按一次…」「停止朗讀」）
+  const catalog = {};
+  document.querySelectorAll(CLICKABLE + ', ' + CHANGEABLE).forEach(node => {
+    const key = keyOf(node);
+    const group = !node.id && node.parentElement ? GROUPS[node.parentElement.id] || '' : '';
+    catalog[key] = LABELS[key] || (group + node.textContent.trim()) || key;
+  });
+  Object.assign(catalog, DYNAMIC);
+
+  function load(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } }
+  function store(key, v) {
+    try { if (v) localStorage.setItem(key, JSON.stringify(v)); else localStorage.removeItem(key); } catch (e) {}
+  }
+  let timer = null;
+  let sending = false;
+  function count(node) {
+    const day = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); // 台灣日期
+    const days = load(PENDING_KEY) || {};
+    const d = days[day] || (days[day] = {});
+    const key = keyOf(node);
+    d[key] = (d[key] || 0) + 1;
+    store(PENDING_KEY, days);
+    if (!timer) timer = setTimeout(flush, FLUSH_DELAY_MS);
+  }
+  function flush() {
+    clearTimeout(timer);
+    timer = null;
+    if (sending) return;
+    let batch = load(BATCH_KEY);
+    if (!batch) {
+      const days = load(PENDING_KEY);
+      if (!days) return;
+      batch = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), days: days };
+      store(BATCH_KEY, batch);
+      store(PENDING_KEY, null);
+    }
+    sending = true;
+    fetch(STATS_URL, {
+      method: 'POST',
+      keepalive: true, // 切到背景／關掉頁面時也盡量送完
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'recordButtonClicks', id: batch.id, days: batch.days, catalog: catalog })
+    }).then(res => res.json()).then(r => {
+      if (!r.ok) throw new Error(r.error || '沒有回 ok');
+      const cur = load(BATCH_KEY);
+      if (cur && cur.id === batch.id) store(BATCH_KEY, null);
+    }).catch(err => console.warn('按鍵統計送出失敗，之後再送', err))
+      .finally(() => {
+        sending = false;
+        if (load(PENDING_KEY) && !timer) timer = setTimeout(flush, FLUSH_DELAY_MS);
+      });
+  }
+  // capture 階段：比按鈕自己的處理先跑，不受 stopPropagation 或重畫影響；統計出錯也不影響按鈕
+  function listen(type, selector) {
+    document.addEventListener(type, e => {
+      if (!e.isTrusted || !e.target.closest) return;
+      const node = e.target.closest(selector);
+      if (node) try { count(node); } catch (err) { console.warn('按鍵統計失敗', err); }
+    }, true);
+  }
+  listen('click', CLICKABLE);
+  listen('change', CHANGEABLE);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+  setTimeout(flush, 8000); // 上次沒送完的
+})();
+</script>
+
+<script>
 // 主要 prayer-card 專案（多方禱告 / 為習慣禱告 / 今日待辦禱告 共用同一個部署網址）
 const MULTI_API_URL = 'https://script.google.com/macros/s/AKfycbyaeqMjoNHYhTSMeu6uTCHipau8egCa72-SOWIARZJ-85GE82Bc0Audu62lQS8IEgxmyw/exec';
 // dg-network 是完全獨立的另一個 Apps Script 專案（為網絡禱告）
@@ -1664,6 +1771,7 @@ function renderOpLog() {
       const btn = document.createElement('button');
       btn.className = 'trash-restore-btn';
       btn.textContent = '重送';
+      btn.dataset.stat = 'oplog:resend';
       btn.addEventListener('click', () => resendOpLogEntry(entry, btn));
       actions.appendChild(btn);
     }
@@ -1671,6 +1779,7 @@ function renderOpLog() {
       const undoBtn = document.createElement('button');
       undoBtn.className = 'trash-delete-btn';
       undoBtn.textContent = '復原';
+      undoBtn.dataset.stat = 'oplog:undo';
       armConfirmButton(undoBtn, '確認復原', () => undoOpLogEntry(entry, undoBtn));
       actions.appendChild(undoBtn);
     }
@@ -2477,12 +2586,13 @@ el.itemText.addEventListener('input', () => {
 // 備註已有這四個字就反白，再點一下拿掉；改完走一般的備註自動儲存。
 const BLESSINGS = [['醫治', '病得醫治'], ['平安', '心靈平安'], ['和樂', '家庭和樂'], ['富足', '凡事富足'],
   ['赦免', '罪得赦免'], ['永生', '得著永生'], ['聖靈', '聖靈充滿']];
-BLESSINGS.forEach(([short, full]) => {
+BLESSINGS.forEach(([short, full], i) => {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'blessing-btn';
   b.textContent = short;
   b.dataset.word = full;
+  b.dataset.stat = 'bless:' + i;
   b.addEventListener('click', () => toggleBlessing(full));
   el.blessingRow.appendChild(b);
 });
@@ -3648,6 +3758,7 @@ function renderBatchPanel() {
       });
       if (SOURCE_CONFIG[it.source].cycle.show) {
         const sel = document.createElement('select');
+        sel.dataset.stat = 'batch:cycle';
         sel.innerHTML = '<option value="">' + (it.source === 'multi' ? '週期（改了就完成）' : '週期') + '</option>';
         SOURCE_CONFIG[it.source].cycle.options.forEach(v => {
           const o = document.createElement('option');
@@ -3667,6 +3778,7 @@ function renderBatchPanel() {
       }
       if (hasSpeakableNote(it)) {
         const nb = document.createElement('button');
+        nb.dataset.stat = 'batch:note';
         nb.type = 'button';
         const on = speakFullSet.has(it);
         nb.className = 'note-toggle' + (on ? ' on' : '');
@@ -3687,6 +3799,7 @@ function renderBatchPanel() {
         btn.type = 'button';
         btn.style.background = 'var(--text-danger)';
         btn.textContent = '🗑 刪除';
+        btn.dataset.stat = 'batch:delete';
         let armed = false, timer = null;
         btn.addEventListener('click', () => {
           if (!armed) {
@@ -3704,6 +3817,7 @@ function renderBatchPanel() {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = '✅ 完成';
+        btn.dataset.stat = 'batch:complete';
         btn.addEventListener('click', () => { if (batchCompletionAllowed()) batchComplete([it]); });
         ctrl.appendChild(btn);
       }
@@ -3716,6 +3830,7 @@ function renderBatchPanel() {
     const all = document.createElement('div');
     all.className = 'batch-all';
     const sel = document.createElement('select');
+    sel.dataset.stat = 'batch:allCycle';
     const multiOnly = pending.every(it => it.source === 'multi');
     const sameSrc = pending.every(it => it.source === pending[0].source) && SOURCE_CONFIG[pending[0].source].cycle.show;
     sel.innerHTML = '<option value="">整組改週期' + (multiOnly ? '（並完成）' : '') + '</option>';
@@ -3736,6 +3851,7 @@ function renderBatchPanel() {
     all.appendChild(sel);
     const btn = document.createElement('button');
     btn.type = 'button';
+    btn.dataset.stat = 'batch:all';
     const actionable = pending.filter(it => batchActionOf(it));
     const hasDelete = actionable.some(it => batchActionOf(it) === 'delete');
     const allWord = hasDelete ? (actionable.every(it => batchActionOf(it) === 'delete') ? '整組刪除' : '整組完成／刪除') : '整組完成';
@@ -3760,7 +3876,7 @@ function renderBatchPanel() {
 
   const nav = document.createElement('div');
   nav.className = 'batch-nav';
-  nav.innerHTML = '<button type="button" class="prev">◀ 上一組</button><button type="button">下一組 ▶</button>';
+  nav.innerHTML = '<button type="button" class="prev" data-stat="batch:prev">◀ 上一組</button><button type="button" data-stat="batch:next">下一組 ▶</button>';
   nav.children[0].addEventListener('click', () => batchJumpGroup(-1));
   nav.children[1].addEventListener('click', () => batchJumpGroup(1));
   panel.appendChild(nav);
@@ -4887,11 +5003,13 @@ function renderTrashList(items) {
     const restoreBtn = document.createElement('button');
     restoreBtn.className = 'trash-restore-btn';
     restoreBtn.textContent = '↩️ 還原';
+    restoreBtn.dataset.stat = 'trash:restore';
     restoreBtn.addEventListener('click', () => restoreTrashItem(item.trashRow, row));
 
     const delBtn = document.createElement('button');
     delBtn.className = 'trash-delete-btn';
     delBtn.textContent = '永久刪除';
+    delBtn.dataset.stat = 'trash:delete';
     delBtn.addEventListener('click', () => permanentlyDeleteTrashItem(item.trashRow, row));
 
     actions.appendChild(restoreBtn);
@@ -4984,6 +5102,7 @@ function renderSearchResults(items) {
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.dataset.row = String(item.row);
+    checkbox.dataset.stat = 'search:check';
 
     const main = document.createElement('div');
     main.className = 'search-item-main';
@@ -5159,6 +5278,7 @@ function renderBlacklist(names) {
     const btn = document.createElement('button');
     btn.className = 'trash-restore-btn';
     btn.textContent = '解除';
+    btn.dataset.stat = 'blacklist:remove';
     armConfirmButton(btn, '確認解除', async () => {
       btn.disabled = true;
       try {

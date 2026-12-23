@@ -416,3 +416,10 @@ all.html 多方禱告出現一張文字是 `2026-12-15T16:00:00.000Z` 的卡片�
 ## 朗讀中斷不再跳到別人（2026-12-22）
 
 使用者回報網絡備註「完整」朗讀到第三行就跳到另一個人（偶發）。音檔播到一半被系統中斷（語音辨識重開搶音訊、藍牙切換等）時，`playClip` 放棄後整張被當成結束，純朗讀模式就直接換下一張（非純朗讀會停下來，但「暫停 8 次／15 秒播不起來」那兩條路會當成播完）。這是從程式推定並用模擬中斷重現的，沒有手機上的記錄。all.html 與 `AllCard.html`：`playClipFully()` 從斷掉的秒數（退 1 秒）接著播，重試 3 次，仍失敗那一段改用內建聲音；都失敗設 `speakBroken`，連禱停在這張（純朗讀模式也停），不會換到別人。
+
+## all.html 按鍵點擊統計＋每週報表（2026-12-23，`dg-network/按鍵統計.js`）
+
+all.html 每個按鈕、下拉選單、開關被手指按一次就記一次（語音指令等程式觸發的不算；要按兩下確認的兩下各算一次；只記按鍵名稱與次數，不記卡片內容）。程式是 all.html 最前面獨立的 `<script>`：document capture 監聽，先累積在 localStorage `allHtml_btnStats`，點擊後 60 秒／切到背景／開頁 8 秒後送出，沒成功的那批（`allHtml_btnStatsBatch`）用同一個 id 重送，後端去重。所有裝置合計。
+- **放在 dg-network**：那個專案本來就有寄信與觸發器授權（每日禱告報表），主專案沒有寄信 scope、加了要重新授權。前端 POST `{action:'recordButtonClicks',id,days,catalog}` 到 dg-network `doPost`；存試算表分頁「按鍵統計」（日期、按鍵、次數，保留 366 天）與「按鍵清單」（代碼、名稱，報表靠它列出 0 次的按鍵），第一次自動建立。
+- **週報**：`sendWeeklyButtonReport` 每週一 07:00～08:00 寄上週（週一～週日）到 `BUTTON_REPORT_EMAIL_`：次數、每天平均、佔比、跟前一週比、沒按過的按鍵。觸發器在第一次收到統計時自動建立（指令碼屬性 `BUTTON_REPORT_TRIGGER_READY`）並寄一封「已開始統計」確認信；觸發器不見了就在編輯器執行 `setupButtonReportTrigger()`，要馬上寄一份就執行 `sendWeeklyButtonReport()`。
+- **新增按鈕時**：有 `id` 的自動納入；JS 產生、沒有 `id` 的要設 `dataset.stat`（英文代碼）並加進那段 script 的 `DYNAMIC`，否則記成 `other`。
