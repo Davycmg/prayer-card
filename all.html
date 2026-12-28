@@ -519,7 +519,7 @@
     <input type="checkbox" id="batchMixToggle" checked>
     <span class="slider"></span>
   </label>
-  <span>🔀 湊不滿一組時混合不同週期（關掉＝同週期少幾項自成一組）</span>
+  <span>🔀 強制混合週期（每組盡量不同週期；關掉＝同週期一組，湊不滿就少幾項）</span>
 </div>
 
 <div class="toggle-row" id="randomOrderRow">
@@ -3444,8 +3444,9 @@ function setCycleAndComplete(item, newCycle) {
 const BATCH_SIZE_KEY = 'allHtml_batchSize';
 let BATCH_SIZE = Math.min(7, Math.max(3, parseInt(localStorage.getItem(BATCH_SIZE_KEY), 10) || 3));
 const BATCH_MODE_KEY = 'allHtml_batchMode';
-// 2026-12-28 開關：同週期湊不滿一組時，要不要跟別的週期混合湊滿（預設開＝混合）
-const BATCH_MIX_KEY = 'allHtml_batchMix';
+// 2026-12-28 開關「強制混合週期」：開＝每組從不同週期各抽一項（週期種類不夠時才重複）；
+// 關＝#375 之前的做法：同來源＋同週期一組，湊不滿就少幾項自成一組。預設開。
+const BATCH_MIX_KEY = 'allHtml_batchForceMix';
 let BATCH_MIX = localStorage.getItem(BATCH_MIX_KEY) !== '0';
 var batchSnapshot = null; // { gid, items, done: Map(item → 顯示文字), shownAt }
 var batchGroupInfo = {};  // gid → { label }
@@ -3524,24 +3525,32 @@ function buildBatchOrder(items, random) {
     if (!buckets.has(k)) buckets.set(k, []);
     buckets.get(k).push(it);
   });
-  // 湊不滿一組的：開關 BATCH_MIX 開＝同來源、週期相近的合成混合組湊滿；關＝不混合，少幾項自成一組
   const groups = [];
-  const leftovers = [];
-  buckets.forEach((list, k) => {
-    const full = BATCH_MIX ? Math.floor(list.length / BATCH_SIZE) * BATCH_SIZE : list.length;
-    chunk(list.slice(0, full)).forEach(g => groups.push({ key: k, items: g, label: batchGroupLabel(g[0]) }));
-    leftovers.push(...list.slice(full));
-  });
-  const cycleRank = it => {
-    const opts = SOURCE_CONFIG[it.source].cycle.options || [];
-    const i = opts.indexOf(it.cycle);
-    return i === -1 ? 999 : i;
-  };
-  leftovers.sort((a, b) => filterKeyOf(a).localeCompare(filterKeyOf(b)) || cycleRank(a) - cycleRank(b));
-  chunk(leftovers).forEach((g, i) => {
-    const same = g.every(it => keyOf(it) === keyOf(g[0]));
-    groups.push(same ? { key: keyOf(g[0]), items: g, label: batchGroupLabel(g[0]) } : { key: 'mix|' + i, items: g, label: '混合' });
-  });
+  if (BATCH_MIX) {
+    // 強制混合：每組依序從「剩最多」的不同週期桶子各拿一項，所有週期都用過了才重複
+    const pool = [...buckets.entries()].map(([k, list]) => ({ k, list: list.slice() }));
+    let gi = 0;
+    while (pool.some(b => b.list.length)) {
+      const g = [];
+      const used = new Set();
+      while (g.length < BATCH_SIZE && pool.some(b => b.list.length)) {
+        let cand = pool.filter(b => b.list.length && !used.has(b.k));
+        if (!cand.length) cand = pool.filter(b => b.list.length);
+        const max = Math.max(...cand.map(b => b.list.length));
+        const top = cand.filter(b => b.list.length === max);
+        const pick = random ? top[Math.floor(Math.random() * top.length)] : top[0];
+        g.push(pick.list.shift());
+        used.add(pick.k);
+      }
+      const same = g.every(it => keyOf(it) === keyOf(g[0]));
+      groups.push(same ? { key: keyOf(g[0]), items: g, label: batchGroupLabel(g[0]) } : { key: 'mix|' + (gi++), items: g, label: '混合' });
+    }
+  } else {
+    // 不混合（2026-12-21 做法）：同週期一組，湊不滿就少幾項自成一組
+    buckets.forEach((list, k) => {
+      chunk(list).forEach(g => groups.push({ key: k, items: g, label: batchGroupLabel(g[0]) }));
+    });
+  }
 
   // 4. 排組的順序：隨機，但相鄰兩組不同週期（某週期多到不得不連續時才連續）
   const byKey = new Map();
