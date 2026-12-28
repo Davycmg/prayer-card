@@ -514,6 +514,14 @@
   </div>
 </div>
 
+<div class="toggle-row">
+  <label class="switch">
+    <input type="checkbox" id="batchMixToggle" checked>
+    <span class="slider"></span>
+  </label>
+  <span>🔀 湊不滿一組時混合不同週期（關掉＝同週期少幾項自成一組）</span>
+</div>
+
 <div class="toggle-row" id="randomOrderRow">
   <label class="switch">
     <input type="checkbox" id="randomOrderToggle" checked>
@@ -3436,6 +3444,9 @@ function setCycleAndComplete(item, newCycle) {
 const BATCH_SIZE_KEY = 'allHtml_batchSize';
 let BATCH_SIZE = Math.min(7, Math.max(3, parseInt(localStorage.getItem(BATCH_SIZE_KEY), 10) || 3));
 const BATCH_MODE_KEY = 'allHtml_batchMode';
+// 2026-12-28 開關：同週期湊不滿一組時，要不要跟別的週期混合湊滿（預設開＝混合）
+const BATCH_MIX_KEY = 'allHtml_batchMix';
+let BATCH_MIX = localStorage.getItem(BATCH_MIX_KEY) !== '0';
 var batchSnapshot = null; // { gid, items, done: Map(item → 顯示文字), shownAt }
 var batchGroupInfo = {};  // gid → { label }
 var batchAllArmed = false;
@@ -3446,6 +3457,15 @@ var batchAllArmTimer = null;
   t.checked = localStorage.getItem(BATCH_MODE_KEY) !== '0';
   t.addEventListener('change', () => {
     try { localStorage.setItem(BATCH_MODE_KEY, t.checked ? '1' : '0'); } catch (e) {}
+    stopSpeakingIfNeeded();
+    flushPendingSaveIfAny();
+    applyFilter();
+  });
+  const mix = document.getElementById('batchMixToggle');
+  mix.checked = BATCH_MIX;
+  mix.addEventListener('change', () => {
+    BATCH_MIX = mix.checked;
+    try { localStorage.setItem(BATCH_MIX_KEY, BATCH_MIX ? '1' : '0'); } catch (e) {}
     stopSpeakingIfNeeded();
     flushPendingSaveIfAny();
     applyFilter();
@@ -3504,10 +3524,23 @@ function buildBatchOrder(items, random) {
     if (!buckets.has(k)) buckets.set(k, []);
     buckets.get(k).push(it);
   });
-  // 湊不滿一組的不跟別的週期混合，就少幾項自成一組（2026-12-21 使用者指定）
+  // 湊不滿一組的：開關 BATCH_MIX 開＝同來源、週期相近的合成混合組湊滿；關＝不混合，少幾項自成一組
   const groups = [];
+  const leftovers = [];
   buckets.forEach((list, k) => {
-    chunk(list).forEach(g => groups.push({ key: k, items: g, label: batchGroupLabel(g[0]) }));
+    const full = BATCH_MIX ? Math.floor(list.length / BATCH_SIZE) * BATCH_SIZE : list.length;
+    chunk(list.slice(0, full)).forEach(g => groups.push({ key: k, items: g, label: batchGroupLabel(g[0]) }));
+    leftovers.push(...list.slice(full));
+  });
+  const cycleRank = it => {
+    const opts = SOURCE_CONFIG[it.source].cycle.options || [];
+    const i = opts.indexOf(it.cycle);
+    return i === -1 ? 999 : i;
+  };
+  leftovers.sort((a, b) => filterKeyOf(a).localeCompare(filterKeyOf(b)) || cycleRank(a) - cycleRank(b));
+  chunk(leftovers).forEach((g, i) => {
+    const same = g.every(it => keyOf(it) === keyOf(g[0]));
+    groups.push(same ? { key: keyOf(g[0]), items: g, label: batchGroupLabel(g[0]) } : { key: 'mix|' + i, items: g, label: '混合' });
   });
 
   // 4. 排組的順序：隨機，但相鄰兩組不同週期（某週期多到不得不連續時才連續）
