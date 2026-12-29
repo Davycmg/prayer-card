@@ -2496,7 +2496,7 @@ function renderHabitWhen(item) {
     if (!info) { el.habitWhen.style.display = 'none'; return; }
     el.habitWhen.className = 'habit-when line' + info.g;
     el.habitWhen.textContent = '重要性 ' + info.g + (info.r ? '・' + info.r : '');
-    el.habitWhen.title = 'Claude Haiku 判斷的重要性（A 最重要）';
+    el.habitWhen.title = 'Claude Haiku 判斷：有沒有提出需要禱告的事（A 有／B 不確定／C 沒有）';
     el.habitWhen.style.display = 'inline-block';
     return;
   }
