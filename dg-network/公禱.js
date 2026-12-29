@@ -127,7 +127,9 @@ function getPublicPrayers_(viewer) {
     });
   });
   const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy/MM/dd');
+  const pushCleared = readPushCleared_();
   readPushPublicPrayers_().forEach(pu => {
+    if (pushCleared[pu.id]) return;
     items.push({
       id: pu.id, owner: 'PUSH', kind: 'push', text: pu.text, name: pu.text, note: '',
       source: 'PUSH（' + PUSH_PUBLIC_OWNER_ + '）',
@@ -530,8 +532,13 @@ function getPublicArchiveSheet_() {
   return sheet;
 }
 
-function stripPublicWord_(text) {
-  return String(text || '').replace(/["“”＂〝〞‟„]?\s*公禱\s*["“”＂〝〞‟„]?/g, ' ').replace(/\s{2,}/g, ' ').trim();
+// 清空時已在的 PUSH 公禱（代碼＝push｜文字），之後不再出現在公禱分頁；PUSH 那列本身不動。
+// 新加「公禱」的條目（或文字改過的）代碼不同，會照常出現。每次清空整份換掉。
+const PUSH_CLEARED_KEY_ = 'PUBLIC_PUSH_CLEARED';
+function readPushCleared_() {
+  const map = {};
+  try { JSON.parse(PropertiesService.getScriptProperties().getProperty(PUSH_CLEARED_KEY_) || '[]').forEach(id => { map[id] = 1; }); } catch (e) {}
+  return map;
 }
 
 // 不管時間，馬上清空（手動要清也可以在編輯器執行 clearPublicPrayersNow_）
@@ -541,24 +548,20 @@ function clearPublicPrayersNow_(now) {
   const hits = readPublicPrayers_(sheet).filter(en => !en.target);
   const archive = [];
   hits.forEach(en => archive.push([en.id, en.owner, en.kind, en.text, en.addedAt, now]));
-  let push = 0, pushFailed = 0;
+  // PUSH 的公禱不改 PUSH 文字（2026-12-29 使用者指定），只記下這些條目從公禱分頁隱藏
+  const cleared = {};
+  let push = 0;
   readPushPublicPrayers_(true).forEach(pu => {
-    const value = stripPublicWord_(pu.text);
-    if (!value) { pushFailed++; return; }
-    try {
-      pushPublicCall_({ action: 'updateTextByRow', row: pu.row, expect: pu.text, value: value });
-      archive.push([pu.id, 'PUSH', 'push', pu.text, '', now]);
-      push++;
-    } catch (err) {
-      console.log('清空 PUSH 公禱失敗（第 ' + pu.row + ' 列）：' + err);
-      pushFailed++;
-    }
+    cleared[pu.id] = 1;
+    archive.push([pu.id, 'PUSH', 'push', pu.text, '', now]);
+    push++;
   });
+  PropertiesService.getScriptProperties().setProperty(PUSH_CLEARED_KEY_, JSON.stringify(Object.keys(cleared)));
   if (archive.length) {
     const a = getPublicArchiveSheet_();
     a.getRange(a.getLastRow() + 1, 1, archive.length, 6).setValues(archive);
   }
   hits.sort((x, y) => y.r - x.r).forEach(en => sheet.deleteRow(en.r));
   CacheService.getScriptCache().remove(PUSH_PUBLIC_CACHE_KEY_);
-  return { rows: hits.length, push: push, pushFailed: pushFailed };
+  return { rows: hits.length, push: push };
 }
