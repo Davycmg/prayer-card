@@ -1290,14 +1290,10 @@ function extractQuotedWords_(text, set) {
 // 之後就算加引號的那條刪掉或拿掉引號，只要還有任何一條事項文字含這個詞（不管有沒有引號），標籤都留著；
 // 所有事項文字都不再含這個詞，才從記憶拿掉。
 const QUOTED_TAG_MEMORY_KEY_ = 'QUOTED_TAG_MEMORY';
-// 永久保留的引號標籤（2026-12-29）：「公禱」每週五會被 dg-network 從所有事項文字拿掉（公禱.js），
-// 照上面的規則標籤會跟著消失，所以固定列出，沒有事項含這個詞也查得到（查出來是空的）。
-const PINNED_QUOTED_WORDS_ = ['公禱'];
 
 function collectQuotedWords_(textValues) {
   const set = new Set();
   textValues.forEach(row => extractQuotedWords_(row[0], set));
-  PINNED_QUOTED_WORDS_.forEach(w => set.add(w));
   try {
     const props = PropertiesService.getScriptProperties();
     let memory = [];
