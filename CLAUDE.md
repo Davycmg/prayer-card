@@ -198,7 +198,7 @@ all.html（GitHub Pages）的「🔊 開始朗讀」也改用 Gemini TTS Zephyr�
 
 ## all.html LINE 任務重要性 A／B／C（2026-12-07，`LINE重要性.gs`）
 
-LINE 任務（💬）用 Claude Haiku（`claude-haiku-5-5`，effort `low`，structured outputs JSON）判斷重要性：A＝要本人回覆／有時效／健康急難／一對一求助代禱；B＝一般往來、資訊通知；C＝廣告、轉傳、群組閒聊、自動通知。後端 action `getLinelogImportance`：抓預設清單的 LINE 任務，跟試算表分頁「LINE重要性」（第一次自動建立；taskId、標題＋備註雜湊、等級、理由）比對，只有新任務或內容變了（收到新訊息）才送 Haiku，25 則一個請求、`UrlFetchApp.fetchAll` 同時送；已完成的從分頁拿掉。用 `AI整理.gs` 同一把 `CLAUDE_API_KEY`（`buildClaudeRequest_`／`parseClaudeResponse_` 共用；Haiku 沒有伺服器端 fallback）。公開網址的保護：每天最多 200 個請求、一次最多分 300 則。
+LINE 任務（💬）用 Claude Haiku（`claude-haiku-5-5`，effort `low`，structured outputs JSON）判斷重要性。**基準（2026-12-29 使用者指定）＝對方有沒有提出需要禱告的事情**：A＝有（明確請代禱，或說出生病、家庭、工作等具體需要）；B＝隱約有需要但沒說清楚；C＝沒有（約時間、問問題、通知、貼圖、廣告、閒聊；要不要回覆、急不急都不算）。改基準時把 `LINE_IMPORTANCE_CRITERIA_VERSION` 加一，全部任務會重新分級。後端 action `getLinelogImportance`：抓預設清單的 LINE 任務，跟試算表分頁「LINE重要性」（第一次自動建立；taskId、標題＋備註雜湊、等級、理由）比對，只有新任務或內容變了（收到新訊息）才送 Haiku，25 則一個請求、`UrlFetchApp.fetchAll` 同時送；已完成的從分頁拿掉。用 `AI整理.gs` 同一把 `CLAUDE_API_KEY`（`buildClaudeRequest_`／`parseClaudeResponse_` 共用；Haiku 沒有伺服器端 fallback）。公開網址的保護：每天最多 200 個請求、一次最多分 300 則。
 
 前端：等級先用 localStorage `allHtml_lineImportance`（上次的結果），待辦載入時另外打 `getLinelogImportance`（90 秒逾時、不重試，不擋卡片載入），回來有變化且還停在第一項、沒在朗讀就重排。隨機排序時 `orderLineItemsByDate()` 照舊交替：第 1、3、5…個 LINE 位置取「A 全部→B→C，同級裡最新訊息較早的先」剩下最前面的，第 2、4、6…個從剩下的完全隨機。還沒分級的當 B。卡片右上顯示「重要性 A・理由」（紅／橘／灰）。後端靠 workflow 自動發布（`script.external_request` 授權已在 AI整理時做過）。
 
