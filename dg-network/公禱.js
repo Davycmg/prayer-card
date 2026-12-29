@@ -508,6 +508,17 @@ function clearPublicPrayersIfDue_() {
     try { ensurePublicClearTrigger_(); } catch (err) { console.log('建立公禱清空觸發器失敗：' + err); }
     return { cleared: false };
   }
+  // 補跑 12/25 那次（2026-12-29 使用者要求，功能 12/29 才上線）：只清 12/25 18:00 前加入的
+  if (!props.getProperty(PUBLIC_CATCHUP_KEY_)) {
+    return withGroupLock_(() => {
+      if (props.getProperty(PUBLIC_CATCHUP_KEY_)) return { cleared: false };
+      const cutoff = new Date('2026-12-25T10:00:00Z'); // 台灣 12/25 18:00
+      const result = clearPublicPrayersNow_(now, cutoff);
+      props.setProperty(PUBLIC_CATCHUP_KEY_, now.toISOString());
+      console.log('補跑 12/25 公禱清空：Prayerbook ' + result.rows + ' 張、PUSH ' + result.push + ' 條');
+      return Object.assign({ cleared: true }, result);
+    });
+  }
   const boundary = lastPublicClearBoundary_(now);
   if (new Date(lastRaw).getTime() >= boundary.getTime()) return { cleared: false };
   return withGroupLock_(() => {
@@ -516,7 +527,7 @@ function clearPublicPrayersIfDue_() {
     const result = clearPublicPrayersNow_(now);
     props.setProperty(PUBLIC_CLEAR_LAST_KEY_, now.toISOString());
     try { ensurePublicClearTrigger_(); } catch (err) { console.log('建立公禱清空觸發器失敗：' + err); }
-    console.log('公禱每週清空：Prayerbook ' + result.rows + ' 張、PUSH ' + result.push + ' 條' + (result.pushFailed ? '，PUSH 失敗 ' + result.pushFailed : ''));
+    console.log('公禱每週清空：Prayerbook ' + result.rows + ' 張、PUSH ' + result.push + ' 條');
     return Object.assign({ cleared: true }, result);
   });
 }
@@ -535,6 +546,7 @@ function getPublicArchiveSheet_() {
 // 清空時已在的 PUSH 公禱（代碼＝push｜文字），之後不再出現在公禱分頁；PUSH 那列本身不動。
 // 新加「公禱」的條目（或文字改過的）代碼不同，會照常出現。每次清空整份換掉。
 const PUSH_CLEARED_KEY_ = 'PUBLIC_PUSH_CLEARED';
+const PUBLIC_CATCHUP_KEY_ = 'PUBLIC_PRAYER_CATCHUP_1225';
 function readPushCleared_() {
   const map = {};
   try { JSON.parse(PropertiesService.getScriptProperties().getProperty(PUSH_CLEARED_KEY_) || '[]').forEach(id => { map[id] = 1; }); } catch (e) {}
@@ -542,10 +554,12 @@ function readPushCleared_() {
 }
 
 // 不管時間，馬上清空（手動要清也可以在編輯器執行 clearPublicPrayersNow_）
-function clearPublicPrayersNow_(now) {
+// cutoff（選填）：只清這個時間以前加入的（補跑用）；PUSH 沒有加入時間，一律清
+function clearPublicPrayersNow_(now, cutoff) {
   now = now || new Date();
   const sheet = getPublicPrayerSheet_();
-  const hits = readPublicPrayers_(sheet).filter(en => !en.target);
+  const hits = readPublicPrayers_(sheet).filter(en => !en.target &&
+    (!cutoff || !(en.addedAt instanceof Date) || en.addedAt.getTime() < cutoff.getTime()));
   const archive = [];
   hits.forEach(en => archive.push([en.id, en.owner, en.kind, en.text, en.addedAt, now]));
   // PUSH 的公禱不改 PUSH 文字（2026-12-29 使用者指定），只記下這些條目從公禱分頁隱藏
