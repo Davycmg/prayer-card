@@ -592,7 +592,7 @@ function publicTitleOf(x) { return x.kind === '人' ? x.name : x.text; }
 function renderPublicTab() {
   const body = document.getElementById('body');
   if (!publicLoaded) { body.innerHTML = '<div class="empty">載入中…</div>'; return; }
-  let html = '<div class="sub" style="margin-bottom:8px">大家勾了「📢 公禱」的禱告・今天 ' + duePublic.length + ' 項・共 ' + publicItems.length + ' 項</div>';
+  let html = '<div class="sub" style="margin-bottom:8px">大家勾了「📢 公禱」的禱告（每週五 18:00 清空）・今天 ' + duePublic.length + ' 項・共 ' + publicItems.length + ' 項</div>';
   if (!duePublic.length) {
     html += '<div class="card"><div class="empty">' + (publicItems.length ? '今天的公禱都禱告完了 🙌' : '還沒有公禱。在「🙏 多方禱告」或「👥 為人禱告」的卡片勾「📢 公禱」，就會出現在每個人這裡') + '</div></div>';
   } else {
@@ -605,7 +605,7 @@ function renderPublicTab() {
     duePublic.forEach(q => {
       const el = postCard(q, {
         avatar: q.owner, title: q.owner,
-        meta: '📢 公禱・來自 ' + esc(q.source || q.owner) + (q.kind === '人' ? '・為人禱告' : ''),
+        meta: '📢 公禱・來自 ' + esc(q.source || q.owner) + (q.kind === '人' ? '・為人禱告' : '') + (q.addedAt ? '・' + esc(q.addedAt) + ' 加入' : ''),
         unpub: q.mine,
         readonly: q.mine ? '' : '由' + (q.kind === 'push' ? 'PUSH 的郭大衛' : q.owner) + '完成和改週期',
         content: q.kind === '人'
@@ -631,7 +631,7 @@ function renderPublicTab() {
     const div = document.createElement('div');
     div.className = 'list-item' + (x.due ? ' due' : '');
     div.innerHTML = '<div class="main"><div class="t">' + esc(publicTitleOf(x)) + '</div>'
-      + '<div class="meta">來自 ' + esc(x.source || x.owner) + '・' + esc(x.cycle) + '・' + (x.due ? '今天要禱告' : '下次 ' + esc(x.nextDate)) + '</div></div>';
+      + '<div class="meta">來自 ' + esc(x.source || x.owner) + (x.addedAt ? '・' + esc(x.addedAt) + ' 加入' : '') + '・' + esc(x.cycle) + '・' + (x.due ? '今天要禱告' : '下次 ' + esc(x.nextDate)) + '</div></div>';
     lst.appendChild(div);
   });
 }

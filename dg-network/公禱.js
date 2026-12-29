@@ -97,6 +97,7 @@ function publicPrayerAlive_(entry, ctx) {
 // 全部公禱卡片＋來源那一條的週期／日期（大家看到的一樣）
 function getPublicPrayers_(viewer) {
   viewer = noteItemNorm_(viewer);
+  try { clearPublicPrayersIfDue_(); } catch (err) { console.log('公禱每週清空失敗：' + err); }
   const entries = readPublicPrayers_(getPublicPrayerSheet_());
   const noteRows = readNoteItemRows_(getNoteItemSheet_());
   const peopleRows = readPrayPeopleRows_(getPrayPeopleSheet_());
@@ -117,6 +118,7 @@ function getPublicPrayers_(viewer) {
     items.push({
       id: en.id, owner: en.owner, kind: en.kind, text: en.text, name: name, note: note,
       source: en.owner + '的禱告小幫手',
+      addedAt: en.addedAt instanceof Date ? Utilities.formatDate(en.addedAt, Session.getScriptTimeZone(), 'MM/dd HH:mm') : '',
       mine: !!viewer && viewer === en.owner,
       cycle: s.cycle || (en.kind === '事項' ? SELF_PRAY_DEFAULT_CYCLE_ : PRAY_PEOPLE_DEFAULT_CYCLE_),
       due: hasNext ? isDueToday_(s.nextVal) : true,
@@ -452,4 +454,111 @@ function updatePushPublicText_(viewer, id, value) {
   CacheService.getScriptCache().remove(PUSH_PUBLIC_CACHE_KEY_);
   const stillPublic = text.indexOf(PUSH_PUBLIC_WORD_) !== -1;
   return { success: true, id: stillPublic ? PUSH_PUBLIC_ID_PREFIX_ + text : '', text: text, stillPublic: stillPublic };
+}
+
+
+// ===== 每週五 18:00（台灣時間）清空公禱（2026-12-29） =====
+// 清空＝「公禱」分頁裡不是指定代禱的列全部搬到「公禱封存」分頁（保留何時加入、何時清掉），
+// PUSH 的公禱把文字裡的「公禱」兩個字（連同引號）拿掉寫回 PUSH。指定代禱（F 欄有值）不動。
+// 時機：每次有人讀公禱時檢查「上一個週五 18:00」之後清過沒有，沒有就馬上清（所以 18:00 一過打開就是空的）；
+// 另外裝一個每週五 18～19 點的觸發器（沒人打開也會清）。第一次部署只記時間、不清。
+const PUBLIC_CLEAR_LAST_KEY_ = 'PUBLIC_PRAYER_LAST_CLEAR';
+const PUBLIC_CLEAR_TRIGGER_KEY_ = 'PUBLIC_PRAYER_CLEAR_TRIGGER_V1';
+const PUBLIC_CLEAR_HANDLER_ = 'weeklyClearPublicPrayers';
+const PUBLIC_ARCHIVE_SHEET_NAME = '公禱封存';
+
+// 現在之前最近的一個「週五 18:00（台灣時間）」
+function lastPublicClearBoundary_(now) {
+  const TW = 8 * 3600 * 1000;
+  const t = new Date(now.getTime() + TW);
+  const back = (t.getUTCDay() - 5 + 7) % 7;
+  let b = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate() - back, 18) - TW;
+  if (b > now.getTime()) b -= 7 * 86400000;
+  return new Date(b);
+}
+
+function ensurePublicClearTrigger_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(PUBLIC_CLEAR_TRIGGER_KEY_)) return;
+  setupPublicPrayerClearTrigger();
+  props.setProperty(PUBLIC_CLEAR_TRIGGER_KEY_, '1');
+}
+
+// 觸發器被刪掉時，可在編輯器手動執行這個重建
+function setupPublicPrayerClearTrigger() {
+  ScriptApp.getProjectTriggers().forEach(t => {
+    if (t.getHandlerFunction() === PUBLIC_CLEAR_HANDLER_) ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger(PUBLIC_CLEAR_HANDLER_)
+    .timeBased().onWeekDay(ScriptApp.WeekDay.FRIDAY).atHour(18).inTimezone('Asia/Taipei').create();
+}
+
+function weeklyClearPublicPrayers() {
+  clearPublicPrayersIfDue_();
+}
+
+function clearPublicPrayersIfDue_() {
+  const props = PropertiesService.getScriptProperties();
+  const now = new Date();
+  const lastRaw = props.getProperty(PUBLIC_CLEAR_LAST_KEY_);
+  if (!lastRaw) { // 第一次：只記時間
+    props.setProperty(PUBLIC_CLEAR_LAST_KEY_, now.toISOString());
+    try { ensurePublicClearTrigger_(); } catch (err) { console.log('建立公禱清空觸發器失敗：' + err); }
+    return { cleared: false };
+  }
+  const boundary = lastPublicClearBoundary_(now);
+  if (new Date(lastRaw).getTime() >= boundary.getTime()) return { cleared: false };
+  return withGroupLock_(() => {
+    const again = props.getProperty(PUBLIC_CLEAR_LAST_KEY_);
+    if (again && new Date(again).getTime() >= boundary.getTime()) return { cleared: false };
+    const result = clearPublicPrayersNow_(now);
+    props.setProperty(PUBLIC_CLEAR_LAST_KEY_, now.toISOString());
+    try { ensurePublicClearTrigger_(); } catch (err) { console.log('建立公禱清空觸發器失敗：' + err); }
+    console.log('公禱每週清空：Prayerbook ' + result.rows + ' 張、PUSH ' + result.push + ' 條' + (result.pushFailed ? '，PUSH 失敗 ' + result.pushFailed : ''));
+    return Object.assign({ cleared: true }, result);
+  });
+}
+
+function getPublicArchiveSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(PUBLIC_ARCHIVE_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(PUBLIC_ARCHIVE_SHEET_NAME);
+    sheet.getRange(1, 1, 1, 6).setValues([['代碼', '提出者', '類型', '內容', '加入時間', '清空時間']]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function stripPublicWord_(text) {
+  return String(text || '').replace(/["“”＂〝〞‟„]?\s*公禱\s*["“”＂〝〞‟„]?/g, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+// 不管時間，馬上清空（手動要清也可以在編輯器執行 clearPublicPrayersNow_）
+function clearPublicPrayersNow_(now) {
+  now = now || new Date();
+  const sheet = getPublicPrayerSheet_();
+  const hits = readPublicPrayers_(sheet).filter(en => !en.target);
+  const archive = [];
+  hits.forEach(en => archive.push([en.id, en.owner, en.kind, en.text, en.addedAt, now]));
+  let push = 0, pushFailed = 0;
+  readPushPublicPrayers_(true).forEach(pu => {
+    const value = stripPublicWord_(pu.text);
+    if (!value) { pushFailed++; return; }
+    try {
+      pushPublicCall_({ action: 'updateTextByRow', row: pu.row, expect: pu.text, value: value });
+      archive.push([pu.id, 'PUSH', 'push', pu.text, '', now]);
+      push++;
+    } catch (err) {
+      console.log('清空 PUSH 公禱失敗（第 ' + pu.row + ' 列）：' + err);
+      pushFailed++;
+    }
+  });
+  if (archive.length) {
+    const a = getPublicArchiveSheet_();
+    a.getRange(a.getLastRow() + 1, 1, archive.length, 6).setValues(archive);
+  }
+  hits.sort((x, y) => y.r - x.r).forEach(en => sheet.deleteRow(en.r));
+  CacheService.getScriptCache().remove(PUSH_PUBLIC_CACHE_KEY_);
+  return { rows: hits.length, push: push, pushFailed: pushFailed };
 }
