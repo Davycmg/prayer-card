@@ -25,6 +25,7 @@
   .tabs button, .btn { border: none; background: var(--gray); color: var(--ink); border-radius: 6px; padding: 8px 16px; font-size: 15px; font-weight: 600; cursor: pointer; font-family: inherit; }
   .tabs button { white-space: nowrap; padding: 12px 6px; background: #fff; color: var(--muted); border-radius: 0; border-bottom: 3px solid transparent; }
   .tabs button.active { color: var(--brand); border-bottom-color: var(--brand); }
+  .tabs button:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .card { background: var(--card); border-radius: 10px; padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
   /* 動態牆（2026-12-19）：卡片一張接一張往下排，像 Facebook 一樣直接捲 */
   .feedbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 2px 8px; color: var(--muted); font-size: 14px; }
@@ -305,6 +306,82 @@ function drawBatch() { batch = dueItems.slice(0, BATCH_SIZE); pos = 0; }
 let pos = 0;
 let tab = 'today';
 let selected = false;
+
+// ===== 📖 經文（2026-12-30）=====
+// 跟 all.html「📖 經文」同一份讀經進度（台北真理堂 2026，bible/days/MM-DD.json，GitHub Pages 靜態檔）。
+// 開關存這台裝置（localStorage personHtml_bibleOn，預設開）；讀完哪幾節也只記這台裝置（personHtml_bibleDone，
+// 只記今天，隔天重新開始；跟 all.html 的進度不相通）。從 Google 網址打開也是抓 github.io 的檔案。
+const BIBLE_BASE = 'https://davycmg.github.io/prayer-card/bible/days/';
+let bibleOn = true;
+try { bibleOn = localStorage.getItem('personHtml_bibleOn') !== '0'; } catch (e) {}
+let bibleDay = null;      // { label, items }
+let bibleDue = [];        // 今天還沒讀的節
+let bibleLoading = false;
+function bibleToday() {
+  const t = new Date(Date.now() + 8 * 3600000);
+  return String(t.getUTCMonth() + 1).padStart(2, '0') + '-' + String(t.getUTCDate()).padStart(2, '0');
+}
+function bibleDoneSet() {
+  try {
+    const d = JSON.parse(localStorage.getItem('personHtml_bibleDone') || '{}');
+    return new Set(d.date === bibleToday() ? d.done || [] : []);
+  } catch (e) { return new Set(); }
+}
+function saveBibleDone(set) {
+  try { localStorage.setItem('personHtml_bibleDone', JSON.stringify({ date: bibleToday(), done: Array.from(set) })); } catch (e) {}
+}
+function loadBible() {
+  if (!bibleOn || bibleDay || bibleLoading) return;
+  bibleLoading = true;
+  fetch(BIBLE_BASE + bibleToday() + '.json')
+    .then(r => { if (!r.ok) throw new Error('今天沒有讀經進度'); return r.json(); })
+    .then(d => {
+      bibleDay = { label: d.label || '', items: d.items || [] };
+      const done = bibleDoneSet();
+      bibleDue = bibleDay.items.filter(v => !done.has(v.ref));
+      if (tab === 'bible') renderBibleTab(); else renderTabs();
+    })
+    .catch(e => { bibleDay = { label: '', items: [], error: e.message }; if (tab === 'bible') renderBibleTab(); })
+    .finally(() => { bibleLoading = false; });
+}
+function bibleSpeakText(v) { return (v.v === 1 ? v.book + '第' + v.ch + '章。' : '') + v.text; }
+function markBibleRead(list) {
+  const done = bibleDoneSet();
+  list.forEach(v => done.add(v.ref));
+  saveBibleDone(done);
+  bibleDue = bibleDue.filter(v => list.indexOf(v) === -1);
+}
+function renderBibleTab() {
+  const body = document.getElementById('body');
+  if (!bibleDay) { body.innerHTML = '<div class="empty">載入中…</div>'; loadBible(); return; }
+  if (bibleDay.error) { body.innerHTML = '<div class="card"><div class="empty">' + esc(bibleDay.error) + '</div></div>'; return; }
+  const total = bibleDay.items.length, read = total - bibleDue.length;
+  let html = '<div class="sub" style="margin-bottom:8px">📖 今天的讀經進度（' + esc(bibleDay.label) + '）・已讀 ' + read + '／' + total + ' 節</div>';
+  if (!bibleDue.length) {
+    body.innerHTML = html + '<div class="card"><div class="empty">今天的經文讀完了 🙌</div></div>';
+    return;
+  }
+  html = feedBarHtml(bibleCountText()) + '<div class="feed"></div>'
+    + '<div style="text-align:center;margin:10px 0"><button class="btn" id="bibleAll">✅ 全部讀完</button></div>';
+  body.innerHTML = html;
+  const feed = body.querySelector('.feed');
+  bibleDue.forEach(v => {
+    const el = document.createElement('div');
+    el.className = 'card post' + (speaking && speakingItem === v ? ' reading' : '');
+    el.innerHTML = '<div class="phead"><div class="avatar sm">📖</div><div style="min-width:0"><div class="pt">' + esc(v.book + ' ' + v.ch + ':' + (v.vl || v.v)) + '</div>'
+      + '<div class="pm">' + esc(bibleDay.label) + ' 讀經進度</div></div></div>'
+      + '<div class="ptext">' + esc(v.text) + '</div>'
+      + '<div class="pbar"><button class="pa done">✅ 讀完</button><button class="pa speak1">🔊 從這裡朗讀</button></div>';
+    v._el = el;
+    el.querySelector('.done').addEventListener('click', () => { markBibleRead([v]); dropCard(v, renderBibleTab); });
+    feed.appendChild(el);
+  });
+  bindFeed(body, () => bibleDue);
+  bindDoubleTap(document.getElementById('bibleAll'), '再按一次：全部讀完', () => { stopSpeak(); markBibleRead(bibleDue.slice()); renderTabs(); renderBibleTab(); });
+}
+function bibleCountText() {
+  return '今天還有 ' + bibleDue.length + ' 節・共 ' + (bibleDay ? bibleDay.items.length : 0) + ' 節';
+}
 // 👥 為人禱告（2026-12-16，dg-network 自禱名單.js）：午餐會名單裡這個人帶的小組成員，一張卡片一位，跟事項分開
 let people = [];      // 全部成員
 let duePeople = [];   // 今天要禱告的（翻頁用）
@@ -429,6 +506,7 @@ async function loadPerson() {
     drawBatch();
     renderPerson();
     if (!groupName) { loadPrayPeople(); loadPublic(); loadAssignments(); }
+    loadBible();
   } catch (e) {
     app.innerHTML = (shareToken ? '' : '<a class="back" href="person.html">← 名單</a>') + '<h1>' + esc(groupName || personName || '🌿 禱告') + '</h1><div class="empty">載入失敗：' + esc(e.message) + '</div>';
   }
@@ -448,8 +526,16 @@ function renderPerson() {
           + '　<button class="btn" id="shareBtn" style="padding:4px 12px;font-size:14px">🔗 給本人的連結</button>')
         + '</div></div></div><div id="assignBox"></div><div id="shareBox"></div>')
     + '<div class="tabs"></div>'
-    + '<div id="body"></div>';
+    + '<div id="body"></div>'
+    + '<div style="text-align:center;margin:18px 0 4px"><label class="switch" style="display:inline-flex"><input type="checkbox" id="bibleOn"' + (bibleOn ? ' checked' : '') + '> 📖 顯示經文（今天的讀經進度）</label></div>';
   renderTabs();
+  document.getElementById('bibleOn').addEventListener('change', e => {
+    bibleOn = e.target.checked;
+    try { localStorage.setItem('personHtml_bibleOn', bibleOn ? '1' : '0'); } catch (err) {}
+    if (bibleOn) { tab = 'bible'; loadBible(); }
+    stopSpeak();
+    renderPerson();
+  });
   renderAssignBox();
   const shareBtn = document.getElementById('shareBtn');
   if (shareBtn) shareBtn.addEventListener('click', () => showShareLink(false));
@@ -461,16 +547,18 @@ function renderPerson() {
       .catch(e => { sel.checked = !sel.checked; showStatus('設定失敗：' + e.message, true); })
       .finally(() => { sel.disabled = false; });
   });
-  if (tab === 'today') renderCard(); else if (tab === 'people') renderPeopleTab(); else if (tab === 'public') renderPublicTab(); else renderList();
+  if (tab === 'today') renderCard(); else if (tab === 'people') renderPeopleTab(); else if (tab === 'public') renderPublicTab(); else if (tab === 'bible') renderBibleTab(); else renderList();
 }
 
 function renderTabs() {
   const box = app.querySelector('.tabs');
   if (!box) return;
   if (groupName && (tab === 'people' || tab === 'public')) tab = 'today';
+  if (!bibleOn && tab === 'bible') tab = 'today';
   box.innerHTML = '<button data-tab="today">🙏 多方禱告</button><button data-tab="all">📋 全部事項</button>'
     + (groupName ? '' : '<button data-tab="people">👥 為人禱告' + (duePeople.length ? '（' + duePeople.length + '）' : '') + '</button>'
-      + '<button data-tab="public">📢 公禱' + (duePublic.length ? '（' + duePublic.length + '）' : '') + '</button>');
+      + '<button data-tab="public">📢 公禱' + (duePublic.length ? '（' + duePublic.length + '）' : '') + '</button>')
+    + (bibleOn ? '<button data-tab="bible">📖 經文' + (bibleDay && bibleDue.length ? '（' + bibleDue.length + '）' : '') + '</button>' : '');
   box.querySelectorAll('button').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tab);
     b.addEventListener('click', () => { stopSpeak(); tab = b.dataset.tab; renderPerson(); });
@@ -838,6 +926,7 @@ function updateFeedBar() {
   if (tab === 'today') c.textContent = todayCountText();
   else if (tab === 'people') c.textContent = '今天 ' + duePeople.length + ' 位・共 ' + people.length + ' 位';
   else if (tab === 'public') c.textContent = '今天 ' + duePublic.length + ' 項・共 ' + publicItems.length + ' 項';
+  else if (tab === 'bible') c.textContent = bibleCountText();
 }
 function todayCountText() {
   return '這次 ' + batch.length + ' 項' + (dueItems.length > batch.length ? '（今天還有 ' + (dueItems.length - batch.length) + ' 項）' : '');
@@ -1140,8 +1229,8 @@ function speakContentOf(it) {
 // 從動態牆第 start 張開始一路往下唸（每張三遍），唸到哪張就框起來捲到中間；唸完最後一張就停。
 // 唸的途中完成／刪除的卡片會跳過。
 async function startSpeak(start) {
-  const mode = tab === 'people' || tab === 'public' ? tab : 'today';
-  const list = () => mode === 'people' ? duePeople : mode === 'public' ? duePublic : batch;
+  const mode = tab === 'people' || tab === 'public' || tab === 'bible' ? tab : 'today';
+  const list = () => mode === 'people' ? duePeople : mode === 'public' ? duePublic : mode === 'bible' ? bibleDue : batch;
   const queue = list().slice(start || 0);
   if (!queue.length) return;
   speaking = true;
@@ -1150,9 +1239,11 @@ async function startSpeak(start) {
     const it = queue[k];
     if (list().indexOf(it) === -1) continue;
     markReading(it);
-    const content = speakContentOf(it);
+    const say = mode === 'bible' ? bibleSpeakText : speakContentOf;
+    const content = say(it);
     const next = queue.slice(k + 1).find(x => list().indexOf(x) !== -1);
-    if (!ttsBroken && next) fetchTtsUrl(speakContentOf(next)).catch(() => {}); // 預抓下一項
+    if (!ttsBroken && next) fetchTtsUrl(say(next)).catch(() => {}); // 預抓下一項
+    if (mode === 'bible') { await speakText(content); continue; } // 經文每節唸一遍、不唸遍數
     for (let n = 1; n <= 3 && speaking && list().indexOf(it) !== -1; n++) {
       await speakText(String(n));
       if (speaking) await speakText(content);
