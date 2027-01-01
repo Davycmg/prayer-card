@@ -424,3 +424,7 @@ all.html 每個按鈕、下拉選單、開關被手指按一次就記一次（�
 - **放在 dg-network**：那個專案本來就有寄信與觸發器授權（每日禱告報表），主專案沒有寄信 scope、加了要重新授權。前端 POST `{action:'recordButtonClicks',id,days,catalog}` 到 dg-network `doPost`；存試算表分頁「按鍵統計」（日期、按鍵、次數，保留 366 天）與「按鍵清單」（代碼、名稱，報表靠它列出 0 次的按鍵），第一次自動建立。
 - **週報**：`sendWeeklyButtonReport` 每週一 07:00～08:00 寄上週（週一～週日）到 `BUTTON_REPORT_EMAIL_`：次數、每天平均、佔比、跟前一週比、沒按過的按鍵。觸發器在第一次收到統計時自動建立（指令碼屬性 `BUTTON_REPORT_TRIGGER_READY`）並寄一封「已開始統計」確認信；觸發器不見了就在編輯器執行 `setupButtonReportTrigger()`，要馬上寄一份就執行 `sendWeeklyButtonReport()`。
 - **新增按鈕時**：有 `id` 的自動納入；JS 產生、沒有 `id` 的要設 `dataset.stat`（英文代碼）並加進那段 script 的 `DYNAMIC`，否則記成 `other`。
+
+## query.html 卡片上的標籤點一下就移除（2027-01-01，`移除引號標籤.gs`）
+
+卡片瀏覽與編輯面板的文字框下方列出這一項目前的標籤，點一下（✕）就移除，8 秒內可按「↩ 復原」（星期標籤沒有復原，因為重新套用會再複製到 Google Tasks）。取代原本的「🏷️ 移除標籤」按鈕（它只清 H 欄，對引號標籤沒作用）。一般標籤＝清空 H 欄。引號標籤（`"哥哥"`）＝後端 `removeQuotedTagByRow` 拿掉引號，並記進指令碼屬性 `QUOTED_TAG_EXCLUDED`（`{詞:[事項文字雜湊]}`），之後 `getItemsByTag` 不再把這一項算進這個標籤；**事項的字不刪**。改文字時記錄跟著走（`carryQuotedExclusions_`），文字裡重新用引號包這個詞就恢復。從標籤查詢來的卡片，不再符合所查標籤才離開這疊。後端靠 workflow 自動發布。

@@ -101,6 +101,36 @@
     border-color: var(--purple);
     color: white;
   }
+  /* 卡片上目前的標籤，點一下就移除 */
+  .item-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+  .item-tags:empty { display: none; }
+  .item-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--purple);
+    background: white;
+    color: var(--purple);
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .item-tag .x { font-size: 17px; font-weight: 700; color: #c0392b; }
+  .item-tag:active { opacity: 0.6; }
+  .tag-undo {
+    display: none;
+    width: 100%;
+    margin-top: 10px;
+    padding: 10px;
+    border-radius: 8px;
+    border: none;
+    background: #fff3cd;
+    color: #7a5b00;
+    font-size: 15px;
+  }
+  .tag-undo.show { display: block; }
   .tag-chips-empty { font-size: 13px; color: var(--text-sub); }
   .tag-select-row { margin-top: 12px; }
   .tag-select-row #tagSelectedSummary { flex: 1; font-size: 14px; color: var(--text-sub); align-self: center; }
@@ -694,6 +724,8 @@
 
   <div class="card">
     <textarea class="prayer-text" id="tcPrayerText" placeholder="禱告事項內容..."></textarea>
+    <div class="item-tags" id="tcItemTags"></div>
+    <button type="button" class="tag-undo" id="tcTagUndo"></button>
 
     <div class="meta-row">
       <div class="meta-field cycle">
@@ -722,7 +754,6 @@
       <button id="tcAddTagBtn">套用</button>
     </div>
 
-    <button class="copy-tasks-btn" id="tcRemoveTagBtn">🏷️ 移除標籤</button>
     <button class="copy-tasks-btn" id="tcCopyToTasksBtn">📋 複製到 Google Tasks 預設清單</button>
     <button class="copy-tasks-btn" id="tcAddToCalendarBtn">📅 新增到日曆（依週期重複）</button>
 
@@ -832,6 +863,8 @@
   <div class="tag-badge" id="editSourceBadge" style="display:none; margin-bottom:10px;"></div>
 
   <textarea class="prayer-text" id="editText" placeholder="禱告事項內容..."></textarea>
+  <div class="item-tags" id="editItemTags"></div>
+  <button type="button" class="tag-undo" id="editTagUndo"></button>
 
   <div class="meta-row" id="editMetaRow1">
     <div class="meta-field cycle">
@@ -960,7 +993,6 @@ const el = {
   tcNewTagInput: document.getElementById('tcNewTagInput'),
   tcSaveTagCheckbox: document.getElementById('tcSaveTagCheckbox'),
   tcAddTagBtn: document.getElementById('tcAddTagBtn'),
-  tcRemoveTagBtn: document.getElementById('tcRemoveTagBtn'),
   tcCopyToTasksBtn: document.getElementById('tcCopyToTasksBtn'),
   tcAddToCalendarBtn: document.getElementById('tcAddToCalendarBtn'),
   tcNoteText: document.getElementById('tcNoteText'),
@@ -1192,6 +1224,7 @@ el.tagQueryBtn.addEventListener('click', async () => {
   try {
     // 清單、全部輸出、全部查詢都不管有沒有到期，抓全部
     const items = await fetchItemsByTags(tags, true);
+    queriedTags = tags;
 
     if (el.tagQueryAllCheckbox.checked) {
       await exportItemsAsText(items, tagLabelOf(tags));
@@ -1340,7 +1373,6 @@ function openEditPanel(idx, from) {
   editingItem = (editingFrom === 'tag' ? currentTagResults : currentKeywordResults)[idx];
   const isTask = editingItem.source === 'googleTasks';
 
-  el.editText.value = editingItem.text || '';
   el.editNoteText.textContent = editingItem.note ? ('備註：' + editingItem.note) : '';
 
   el.editMetaRow1.style.display = isTask ? 'none' : '';
@@ -1352,13 +1384,21 @@ function openEditPanel(idx, from) {
     el.editDeleteBtn.textContent = '✅ 標記完成';
   } else {
     el.editCycleSelect.value = editingItem.cycle || '';
-    el.editTagSelect.value = WEEKDAY_MAP[editingItem.tag] ? '' : (editingItem.tag || '');
-    el.editWeekdaySelect.value = WEEKDAY_MAP[editingItem.tag] ? editingItem.tag : '';
     el.editDeleteBtn.textContent = '🗑 刪除此項';
   }
+  hideTagUndo(editTagView);
+  fillEditFields();
 
   el.listView.style.display = 'none';
   el.editPanel.classList.add('show');
+}
+
+// 文字與標籤欄位（移除標籤、復原時也用這個重畫）
+function fillEditFields() {
+  el.editText.value = editingItem.text || '';
+  el.editTagSelect.value = WEEKDAY_MAP[editingItem.tag] ? '' : (editingItem.tag || '');
+  el.editWeekdaySelect.value = WEEKDAY_MAP[editingItem.tag] ? editingItem.tag : '';
+  renderItemTags(editTagView);
 }
 
 // 編輯面板刪除／完成後，把項目從它所在的清單（關鍵字或標籤）拿掉並重畫
@@ -1378,7 +1418,11 @@ function closeEditPanel() {
   el.listView.style.display = '';
 }
 
-el.backBtn.addEventListener('click', closeEditPanel);
+el.backBtn.addEventListener('click', () => {
+  hideTagUndo(editTagView);
+  removeEditingItemFromList(it => editingFrom !== 'tag' || matchesQueriedTags(it));
+  closeEditPanel();
+});
 
 el.editText.addEventListener('input', () => {
   clearTimeout(saveTimer);
@@ -1408,6 +1452,7 @@ el.editCycleSelect.addEventListener('change', () => {
 el.editTagSelect.addEventListener('change', () => {
   if (!editingItem || !el.editTagSelect.value) return;
   editingItem.tag = el.editTagSelect.value;
+  renderItemTags(editTagView);
   el.editWeekdaySelect.value = '';
   apiCall({ action: 'updateTagByRow', row: editingItem.row, value: editingItem.tag, expect: editingItem.text })
     .then(() => showStatus(el.editStatus, '標籤已更新'))
@@ -1417,6 +1462,7 @@ el.editTagSelect.addEventListener('change', () => {
 el.editWeekdaySelect.addEventListener('change', () => {
   if (!editingItem || !el.editWeekdaySelect.value) return;
   editingItem.tag = el.editWeekdaySelect.value;
+  renderItemTags(editTagView);
   el.editTagSelect.value = '';
   apiCall({ action: 'updateTagByRow', row: editingItem.row, value: editingItem.tag, expect: editingItem.text })
     .then(() => showStatus(el.editStatus, '標籤已更新'))
@@ -1487,6 +1533,7 @@ function tcRenderFromCache(pos) {
   el.tcWeekdaySelect.value = WEEKDAY_MAP[item.tag] ? item.tag : '';
   el.tcNoteText.textContent = item.note ? ('備註：' + item.note) : '';
   tcUpdateCycleWarning();
+  renderItemTags(tcTagView);
 }
 
 function tcRenderEmptyState() {
@@ -1497,9 +1544,15 @@ function tcRenderEmptyState() {
   el.tcWeekdaySelect.value = '';
   el.tcNoteText.textContent = '';
   tcUpdateCycleWarning();
+  renderItemTags(tcTagView);
 }
 
 el.tcBackBtn.addEventListener('click', () => {
+  hideTagUndo(tcTagView);
+  if (tcFromTagQuery && currentTagResults.length) {
+    currentTagResults = currentTagResults.filter(matchesQueriedTags);
+    renderTagResults();
+  }
   tcStopAutoPrayCompletely();
   el.tagCardView.style.display = 'none';
   el.listView.style.display = '';
@@ -1513,6 +1566,7 @@ el.tcAddTagBtn.addEventListener('click', async () => {
 
   const item = tcItemsCache[tcCachePos];
   item.tag = newTag;
+  renderItemTags(tcTagView);
   el.tcTagSelect.value = '';
   el.tcWeekdaySelect.value = '';
   const rowRef = item.row;
@@ -1544,33 +1598,174 @@ el.tcAddTagBtn.addEventListener('click', async () => {
   el.tcNewTagInput.value = '';
 });
 
-// 移除標籤：把H欄清空。如果目前這批卡片是從「依標籤查詢」叫出來的，
-// 這張卡片已經不屬於這個標籤了，本地立刻從清單移除（跟「完成」按鈕一樣的樂觀更新）；
-// 如果是關鍵字查詢叫出來的卡片瀏覽，只是清空標籤欄位，卡片本身不會消失。
-el.tcRemoveTagBtn.addEventListener('click', () => {
-  if (tcItemsCache.length === 0) return;
-  const item = tcItemsCache[tcCachePos];
-  const rowRef = item.row;
+// ===== 卡片上的標籤：點一下 ✕ 就移除（2027-01-01） =====
+// 一般標籤＝清空 H 欄；引號標籤（"哥哥"）＝拿掉引號、後端記住這一項不算這個標籤，事項的字不刪。
+const QUOTED_RE = /["“”＂〝〞‟„]([^"“”＂〝〞‟„\r\n]{1,15})["“”＂〝〞‟„]/g;
+let queriedTags = [];                 // 目前清單是用哪些標籤查出來的
+let tagOpQueue = Promise.resolve();   // 依序送，連點兩個標籤時後端才對得到正確的文字
 
-  if (tcFromTagQuery) {
-    tcStopSpeakingIfNeeded();
-    tcItemsCache.splice(tcCachePos, 1);
+function quotedWordsIn(text) {
+  return Array.from((text || '').matchAll(QUOTED_RE), m => m[1].trim()).filter(Boolean);
+}
 
-    if (tcItemsCache.length === 0) {
-      tcRenderEmptyState();
-    } else {
-      tcRenderFromCache(tcCachePos);
-    }
-  } else {
-    item.tag = '';
-    el.tcTagSelect.value = '';
-    el.tcWeekdaySelect.value = '';
+// 這一項目前算有哪些引號標籤（跟後端 getItemsByTag 同樣規則）
+function textTagsOf(item, text) {
+  const lower = text.toLowerCase();
+  const quoted = quotedWordsIn(text).filter(w => w !== '/content/drive');
+  const removed = item.noTags || [];
+  const out = new Map(quoted.map(w => [w.toLowerCase(), w]));
+  quotedTagsCache.forEach(w => {
+    const k = w.toLowerCase();
+    if (lower.includes(k) && !removed.includes(k) && !out.has(k)) out.set(k, w);
+  });
+  return Array.from(out.values());
+}
+
+function matchesQueriedTags(item) {
+  const words = textTagsOf(item, item.text || '').map(w => w.toLowerCase());
+  return queriedTags.some(t => item.tag === t || words.includes(t.toLowerCase()));
+}
+
+function renderItemTags(view) {
+  const box = view.box;
+  box.innerHTML = '';
+  const item = view.getItem();
+  if (!item || item.source === 'googleTasks') return;
+  const add = (label, tag, isText) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'item-tag';
+    b.setAttribute('aria-label', '移除標籤 ' + tag);
+    b.append(label);
+    const x = document.createElement('span');
+    x.className = 'x';
+    x.textContent = '✕';
+    b.appendChild(x);
+    b.addEventListener('click', () => removeItemTag(view, item, tag, isText));
+    box.appendChild(b);
+  };
+  if (item.tag) add('#' + item.tag, item.tag, false);
+  textTagsOf(item, view.textarea.value).forEach(w => add('"' + w + '"', w, true));
+}
+
+function hideTagUndo(view) {
+  clearTimeout(view.undoTimer);
+  view.undoBtn.classList.remove('show');
+}
+
+function showTagUndo(view, label, onUndo) {
+  hideTagUndo(view);
+  view.undoBtn.textContent = '已移除 ' + label + '　↩ 復原';
+  view.undoBtn.onclick = () => { hideTagUndo(view); onUndo(); };
+  view.undoBtn.classList.add('show');
+  view.undoTimer = setTimeout(() => hideTagUndo(view), 8000);
+}
+
+function queueTagOp(params) {
+  const run = tagOpQueue.then(() => apiCall(params));
+  tagOpQueue = run.catch(() => {});
+  return run;
+}
+
+function removeItemTag(view, item, tag, isText) {
+  // 剛改的文字還沒送出：先送，不然移除後換了卡片會存到別項去
+  view.cancelSave();
+  if (view.textarea.value !== item.text) {
+    const prev = item.text;
+    item.text = view.textarea.value;
+    queueTagOp({ action: 'updateTextByRow', row: item.row, value: item.text, expect: prev })
+      .catch(err => showStatus(view.status, '文字同步失敗：' + err.message));
   }
 
-  apiCall({ action: 'updateTagByRow', row: rowRef, value: '', expect: item.text })
-    .then(() => showStatus(el.tcStatus, '標籤已移除'))
-    .catch(err => showStatus(el.tcStatus, '移除失敗：' + err.message));
-});
+  const before = { text: item.text, tag: item.tag, noTags: (item.noTags || []).slice() };
+  const key = tag.toLowerCase();
+  let request;
+  if (isText) {
+    item.text = item.text.replace(QUOTED_RE, (m, inner) => inner.trim().toLowerCase() === key ? inner : m);
+    item.noTags = before.noTags.concat(key);
+    request = { action: 'removeQuotedTagByRow', row: item.row, word: tag, expect: before.text };
+  } else {
+    item.tag = '';
+    request = { action: 'updateTagByRow', row: item.row, value: '', expect: item.text };
+  }
+  const after = item.text;
+  const putBack = view.afterRemove(item);
+  const rollback = () => {
+    Object.assign(item, before);
+    putBack();
+  };
+
+  const sent = queueTagOp(request);
+  sent.catch(err => {
+    hideTagUndo(view);
+    rollback();
+    showStatus(view.status, '移除失敗：' + err.message);
+  });
+
+  // 星期標籤重新套用會再複製一份到 Google Tasks，所以不提供復原
+  if (!isText && WEEKDAY_MAP[tag]) { hideTagUndo(view); showStatus(view.status, '標籤已移除'); return; }
+  showTagUndo(view, (isText ? '"' + tag + '"' : '#' + tag), () => {
+    if (item.text !== after || view.hasUnsavedText(item)) {
+      showStatus(view.status, '文字已經改過，不能復原');
+      return;
+    }
+    rollback();
+    queueTagOp(isText
+      ? { action: 'restoreQuotedTagByRow', row: item.row, word: tag, value: before.text, expect: after }
+      : { action: 'updateTagByRow', row: item.row, value: tag, expect: after })
+      .then(() => showStatus(view.status, '已復原'))
+      .catch(err => showStatus(view.status, '復原失敗：' + err.message));
+  });
+}
+
+const tcTagView = {
+  box: document.getElementById('tcItemTags'),
+  undoBtn: document.getElementById('tcTagUndo'),
+  textarea: el.tcPrayerText,
+  status: el.tcStatus,
+  undoTimer: null,
+  getItem: () => tcItemsCache[tcCachePos],
+  cancelSave: () => clearTimeout(tcSaveTimer),
+  hasUnsavedText: item => tcItemsCache[tcCachePos] === item && el.tcPrayerText.value !== item.text,
+  // 從「依標籤查詢」來的，移除後不再符合所查的標籤就離開這疊卡片；還符合別的標籤就留著
+  afterRemove(item) {
+    const pos = tcItemsCache.indexOf(item);
+    const leaves = tcFromTagQuery && pos !== -1 && !matchesQueriedTags(item);
+    if (leaves) {
+      tcStopSpeakingIfNeeded();
+      tcItemsCache.splice(pos, 1);
+    }
+    tcRenderFromCache(tcCachePos);
+    return () => {
+      if (leaves && !tcItemsCache.includes(item)) {
+        tcItemsCache.splice(pos, 0, item);
+        tcRenderFromCache(pos);
+      } else {
+        tcRenderFromCache(tcCachePos);
+      }
+    };
+  }
+};
+
+const editTagView = {
+  box: document.getElementById('editItemTags'),
+  undoBtn: document.getElementById('editTagUndo'),
+  textarea: el.editText,
+  status: el.editStatus,
+  undoTimer: null,
+  getItem: () => editingItem,
+  cancelSave: () => clearTimeout(saveTimer),
+  hasUnsavedText: item => editingItem === item && el.editText.value !== item.text,
+  // 編輯面板留在原地，返回清單時才把不再符合的拿掉（closeEditPanel）
+  afterRemove(item) {
+    const redraw = () => { if (editingItem === item) fillEditFields(); };
+    redraw();
+    return redraw;
+  }
+};
+
+el.tcPrayerText.addEventListener('input', () => renderItemTags(tcTagView));
+el.editText.addEventListener('input', () => renderItemTags(editTagView));
 
 // 需要點兩下才會真的觸發，避免手機上滑動、誤觸就直接複製/開日曆：
 // 第一下只是進入「待確認」狀態（按鈕文字換成提示），CONFIRM_TIMEOUT_MS 內點第二下才會真的執行，
@@ -2039,6 +2234,7 @@ el.tcTagSelect.addEventListener('change', () => {
   if (!el.tcTagSelect.value || tcItemsCache.length === 0) return;
   const item = tcItemsCache[tcCachePos];
   item.tag = el.tcTagSelect.value;
+  renderItemTags(tcTagView);
   el.tcWeekdaySelect.value = '';
   const rowRef = item.row;
   apiCall({ action: 'updateTagByRow', row: rowRef, value: item.tag, expect: item.text })
@@ -2058,6 +2254,7 @@ el.tcWeekdaySelect.addEventListener('change', () => {
   if (!el.tcWeekdaySelect.value || tcItemsCache.length === 0) return;
   const item = tcItemsCache[tcCachePos];
   item.tag = el.tcWeekdaySelect.value;
+  renderItemTags(tcTagView);
   el.tcTagSelect.value = '';
   const rowRef = item.row;
   apiCall({ action: 'updateTagByRow', row: rowRef, value: item.tag, expect: item.text })
