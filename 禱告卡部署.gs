@@ -1050,6 +1050,12 @@ function doGet(e) {
       case 'updateTextByRow':
         result = updateFieldByRow(parseInt(e.parameter.row, 10), COL.TEXT, e.parameter.value);
         break;
+      case 'removeQuotedTagByRow':
+        result = removeQuotedTagByRow(parseInt(e.parameter.row, 10), e.parameter.word);
+        break;
+      case 'restoreQuotedTagByRow':
+        result = restoreQuotedTagByRow(parseInt(e.parameter.row, 10), e.parameter.word, e.parameter.value);
+        break;
       case 'updateCycleByRow':
         result = updateFieldByRow(parseInt(e.parameter.row, 10), COL.CYCLE, normalizeCode(e.parameter.value, CYCLE_MAP));
         break;
@@ -1300,11 +1306,12 @@ function collectQuotedWords_(textValues) {
     try { memory = JSON.parse(props.getProperty(QUOTED_TAG_MEMORY_KEY_) || '[]'); } catch (e) { memory = []; }
     if (!Array.isArray(memory)) memory = [];
     const texts = textValues.map(row => cellText_(row[0]).toLowerCase());
+    const excluded = getQuotedExclusions_();
     memory.forEach(w => {
       w = String(w || '').trim();
       if (!w || set.has(w) || DEPRECATED_QUOTED_WORDS_.indexOf(w) !== -1) return;
       const lw = w.toLowerCase();
-      if (texts.some(t => t.indexOf(lw) !== -1)) set.add(w);
+      if (texts.some((t, i) => t.indexOf(lw) !== -1 && !isQuotedExcluded_(excluded, textValues[i][0], w))) set.add(w);
     });
     const next = Array.from(set).sort();
     if (JSON.stringify(next) !== JSON.stringify(memory.slice().sort())) {
@@ -2311,11 +2318,13 @@ function getItemsByTag(tag, includeAll) {
   const quotedWords = collectQuotedWords_(allData.map(r => [r[COL.TEXT - 1]]));
   const matchText = quotedWords.has(trimmedTag);
   const tagLower = trimmedTag.toLowerCase();
+  const excluded = getQuotedExclusions_(); // 在卡片上按 ✕ 移除過這個引號標籤的項目不算
 
   const items = [];
   for (let i = 0; i < allData.length; i++) {
     const rowTag = (allData[i][COL.TAG - 1] || '').toString().trim();
-    const textHit = matchText && (allData[i][COL.TEXT - 1] || '').toString().toLowerCase().indexOf(tagLower) !== -1;
+    const textHit = matchText && (allData[i][COL.TEXT - 1] || '').toString().toLowerCase().indexOf(tagLower) !== -1
+      && !isQuotedExcluded_(excluded, allData[i][COL.TEXT - 1], trimmedTag);
     if (rowTag !== trimmedTag && !textHit) continue;
 
     const dateVal = allData[i][COL.DATE - 1];
@@ -2333,6 +2342,7 @@ function getItemsByTag(tag, includeAll) {
       cycle: allData[i][COL.CYCLE - 1] || '',
       note: allData[i][COL.NOTE - 1] || '',
       tag: allData[i][COL.TAG - 1] || '',
+      noTags: excludedWordsOf_(excluded, allData[i][COL.TEXT - 1]),
       dateText: isValidDate ? Utilities.formatDate(dateVal, Session.getScriptTimeZone(), 'yyyy/MM/dd') : '',
       dateSortKey: isValidDate ? dateVal.getTime() : -1 // 空白日期排最前面
     });
@@ -2359,6 +2369,7 @@ function searchItems(keyword) {
   const numRows = lastRow - 1;
   const allData = sheet.getRange(2, 1, numRows, 8).getValues();
 
+  const excluded = getQuotedExclusions_();
   const items = [];
   for (let i = 0; i < allData.length; i++) {
     const text = cellText_(allData[i][COL.TEXT - 1]);
@@ -2373,6 +2384,7 @@ function searchItems(keyword) {
       cycle: allData[i][COL.CYCLE - 1] || '',
       note: allData[i][COL.NOTE - 1] || '',
       tag: allData[i][COL.TAG - 1] || '',
+      noTags: excludedWordsOf_(excluded, text),
       dateText: isValidDate ? Utilities.formatDate(dateVal, Session.getScriptTimeZone(), 'yyyy/MM/dd') : ''
     });
   }
@@ -2404,6 +2416,7 @@ function cellText_(v) {
  */
 const ROW_TEXT_CHECKED_ACTIONS_ = [
   'completeByRow', 'undoCompleteByRow', 'deleteByRow', 'updateTextByRow', 'updateCycleByRow', 'updateTagByRow', 'updateNoteByRow',
+  'removeQuotedTagByRow', 'restoreQuotedTagByRow',
   'setDateToNearestWeekday', 'setDateToNearestWeekend', 'copyToTasks'
 ];
 
@@ -2719,8 +2732,10 @@ function updateFieldByRow(row, col, value) {
   if (!row || row < 2) return { success: false };
   const sheet = getSheet_();
   // 改之前的值回傳給 all.html 操作歷程，「復原」時改回去
-  const oldValue = String(sheet.getRange(row, col).getValue());
+  const oldRaw = sheet.getRange(row, col).getValue();
+  const oldValue = String(oldRaw);
   sheet.getRange(row, col).setValue(value);
+  if (col === COL.TEXT) carryQuotedExclusions_(oldRaw, value);
 
   // 如果是標籤欄位，檢查是否需要複製到 Google Tasks（兩種情況都只複製，不會刪除這一列）
   if (col === COL.TAG) {
