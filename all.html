@@ -2222,9 +2222,8 @@ function applyFilter() {
     } else {
       sortItemsByCycleDesc(viewItems);
     }
-    // 「習慣」裡過去的不重複行程一律排最前面，不管有沒有隨機排序（2026-12-03）；彼此之間維持上面排好的順序
-    const pastHabits = viewItems.filter(isPastOneOffHabit);
-    if (pastHabits.length) viewItems = pastHabits.concat(viewItems.filter(it => !isPastOneOffHabit(it)));
+    // 「習慣」裡不重複的行程：今天的最前面、再來過去的，不管有沒有隨機排序（2026-12-03、2027-01-02）；同一類彼此之間維持上面排好的順序
+    viewItems = todayThenPastHabits(viewItems);
   }
 
   // 📖 經文（2026-12-04）：經文照章節順序，跟其他所選來源一項一項交錯（經文、其他、經文、其他…），
@@ -2478,6 +2477,17 @@ function habitWhenOf(item) {
 
 function isPastOneOffHabit(item) {
   return item.source === 'habit' && habitWhenOf(item).cls === 'past';
+}
+
+function isTodayOneOffHabit(item) {
+  return item.source === 'habit' && habitWhenOf(item).cls === 'today';
+}
+
+// 今天的不重複習慣 → 過去的不重複習慣 → 其他，各類裡面維持傳進來的順序（2027-01-02）
+function todayThenPastHabits(items) {
+  const today = items.filter(isTodayOneOffHabit);
+  const past = items.filter(isPastOneOffHabit);
+  return today.concat(past, items.filter(it => !isTodayOneOffHabit(it) && !isPastOneOffHabit(it)));
 }
 
 function renderHabitWhen(item) {
@@ -3512,9 +3522,8 @@ function buildBatchOrder(items, random) {
     .map(g => ({ key: 'bible', items: g, label: '📖 經文' }));
   const rest = items.filter(it => it.source !== 'bible');
 
-  // 1. 不重複的習慣最前面（過去的再更前面）
-  const oneOff = rest.filter(isOneOffHabit);
-  const front = oneOff.filter(isPastOneOffHabit).concat(oneOff.filter(it => !isPastOneOffHabit(it)));
+  // 1. 不重複的習慣最前面（今天的第一、過去的第二）
+  const front = todayThenPastHabits(rest.filter(isOneOffHabit));
   const frontGroups = chunk(front).map(g => ({ key: 'habit|oneoff', items: g, label: '不重複的習慣' }));
 
   // 2. 其餘依「篩選來源＋週期」分桶，三項一組
